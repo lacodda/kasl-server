@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.34.0] - 2026-11-30
+
+### Bug Fixes
+- Keep doc comments and a test lint-clean
+
+### Features
+- Prorate salaries by a dated norm and price piecework
+
 ## [0.33.1] - 2026-11-23
 
 ### Bug Fixes
