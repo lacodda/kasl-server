@@ -312,9 +312,10 @@ pub struct Progress {
     /// The installation's full day, in hours, so a screen can say what a day
     /// is worth without a second request.
     pub standard_hours: Decimal,
-    /// This person's share of it, as of the range's last date that has come
-    /// - or the last share they had, once they have left. A description of
-    /// the person for the screen; the norm above was computed date by date.
+    /// This person's share of it, as of the range's last date that has
+    /// come, or the last share they had once they have left. A description
+    /// of the person for the screen; the norm above was computed date by
+    /// date.
     pub work_rate: Decimal,
 }
 

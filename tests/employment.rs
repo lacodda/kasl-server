@@ -329,14 +329,13 @@ async fn the_upgrade_carries_every_share_and_every_departure_over() {
     let person = |email: &'static str, work_rate: &'static str, active: bool| {
         let pool = db.pool.clone();
         async move {
-            let id: Uuid = sqlx::query_scalar("INSERT INTO users (email, display_name, work_rate, active) VALUES ($1, $1, $2::numeric, $3) RETURNING id")
+            sqlx::query_scalar::<_, Uuid>("INSERT INTO users (email, display_name, work_rate, active) VALUES ($1, $1, $2::numeric, $3) RETURNING id")
                 .bind(email)
                 .bind(work_rate)
                 .bind(active)
                 .fetch_one(&pool)
                 .await
-                .unwrap();
-            id
+                .unwrap()
         }
     };
     let half = person("half@example.test", "0.5", true).await;

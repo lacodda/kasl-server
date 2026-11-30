@@ -319,10 +319,10 @@ pub struct NewVersion {
     pub effective_from: Option<NaiveDate>,
     #[serde(default)]
     pub work_rate: Option<Decimal>,
-    /// `false` records that the person is not employed from `effective_from`
-    /// - they left, or were not taken on yet. Said in so many words rather
-    /// than read from a missing share: a request that forgot the share must
-    /// not be taken for somebody leaving.
+    /// `false` records that the person is not employed from
+    /// `effective_from`: they left, or were not taken on yet. Said in so many
+    /// words rather than read from a missing share: a request that forgot the
+    /// share must not be taken for somebody leaving.
     #[serde(default = "employed_by_default")]
     pub employed: bool,
     #[serde(default)]
