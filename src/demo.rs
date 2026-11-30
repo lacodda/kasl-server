@@ -25,6 +25,7 @@
 use anyhow::{Context, Result, bail};
 use axum::{Json, extract::State, http::StatusCode, response::IntoResponse};
 use chrono::{DateTime, Datelike, Duration, NaiveDateTime, NaiveTime, Utc, Weekday};
+use rust_decimal::Decimal;
 use serde::Serialize;
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -34,6 +35,7 @@ use crate::{
     audit,
     auth::hash_token,
     calendar::{CalendarDayKind, WorkdayKind},
+    employment,
     error::ApiError,
     heartbeat::{self, AgentState},
     import::{self, AgentDay, AgentPause, AgentTask},
@@ -41,6 +43,7 @@ use crate::{
     notes,
     pay::{
         overtime::{LadderWire, OvertimeWire, StepWire},
+        piece,
         terms::{self, Basis, NewVersion},
     },
     reports::{self, Reviewer},
@@ -394,6 +397,12 @@ pub struct Seeded {
     pub reports: usize,
     /// Versions of the team's pay terms (ADR 0027, 0028).
     pub pay_terms: usize,
+    /// Versions of the team's employment: the one share that is not a full
+    /// day (ADR 0030).
+    pub employment: usize,
+    /// Rows of piecework: the rate of a unit, and the entries over it, one
+    /// corrected (ADR 0031).
+    pub piece_work: usize,
 }
 
 /// One version of somebody's terms in the demo.
@@ -442,8 +451,8 @@ fn hired(person: &'static str, basis: Basis, rate: &str, currency: &str, overtim
 /// Every basis, and the overtime of the laws the finance module was planned
 /// against, in currencies the team's own time zones suggest - so the
 /// accruals a visitor reads show a daily ladder at the norm, a fixed one, a
-/// weekly threshold, rest days, a day rate, a salary not yet accrued and a
-/// person with no terms at all.
+/// weekly threshold, rest days, a day rate, a salary with piecework over it
+/// and a person with no terms at all.
 fn demo_pay() -> Vec<DemoTerms> {
     // The employee a visitor signs in as: past the norm at 1.5 for two hours,
     // then 2, and rest days at 2 - and a raise in the middle of a week, so the
@@ -473,8 +482,8 @@ fn demo_pay() -> Vec<DemoTerms> {
                 ..OvertimeWire::default()
             },
         ),
-        // A salary: priced from the version that brings salaries, and said so
-        // until then.
+        // A salary, prorated by the norm date by date - with piecework over it
+        // (see `PIECEWORKER`).
         hired("daniel.okafor", Basis::Monthly, "6200", "EUR", OvertimeWire::default()),
         // The long days the alerts point at, paid past the norm: the first
         // two hours at 1.5, the rest at 2.
@@ -729,25 +738,35 @@ pub async fn seed(pool: &PgPool, now: DateTime<Utc>) -> Result<Seeded> {
         seeded.people += 1;
     }
 
-    for (email_prefix, rate) in PART_TIME {
-        // Why one row on the dashboard is shorter than the rest, and how the
-        // screen says so rather than leaving it to be read as slacking.
-        let updated = sqlx::query("UPDATE users SET work_rate = $1::numeric WHERE email LIKE $2")
-            .bind(rate)
-            .bind(format!("{email_prefix}@%"))
-            .execute(&mut *tx)
-            .await?;
-        debug_assert_eq!(updated.rows_affected(), 1, "the part-time table names a member of the team");
-    }
-
-    // The team's pay, recorded by the administrator through the same insert
-    // an administrator's own version goes through.
     let administrator = TEAM
         .iter()
         .position(|person| person.role == UserRole::Admin)
         .map(|index| user_ids[index])
         .expect("the team has an administrator");
     let seed_monday = now.date_naive() - Duration::days(i64::from(now.date_naive().weekday().num_days_from_monday()));
+
+    // The one share that is not a full day: why one row on the dashboard is
+    // shorter than the rest, and how the screen says so rather than leaving it
+    // to be read as slacking. A version from the start, recorded by the
+    // administrator through the insert the endpoint uses (ADR 0030); everybody
+    // else owes a full day, which needs no version.
+    for (person, id) in TEAM.iter().zip(&user_ids) {
+        let Some((_, share)) = PART_TIME.iter().find(|(prefix, _)| person.email().starts_with(&format!("{prefix}@"))) else {
+            continue;
+        };
+        let version = employment::Checked {
+            effective_from: None,
+            work_rate: Some(share.parse().expect("the part-time table holds decimals")),
+            note: Some("Part time since she joined".to_string()),
+        };
+        employment::write(&mut *tx, *id, &version, Some(administrator))
+            .await
+            .with_context(|| format!("failed to record the employment of {}", person.display_name()))?;
+        seeded.employment += 1;
+    }
+
+    // The team's pay, recorded by the administrator through the same insert
+    // an administrator's own version goes through.
     for demo in demo_pay() {
         let person = TEAM
             .iter()
@@ -852,6 +871,12 @@ pub async fn seed(pool: &PgPool, now: DateTime<Utc>) -> Result<Seeded> {
         .await?;
     }
 
+    // After the days, whose finished tasks the units are tied to.
+    // The rate from before the eight weeks of history, like the terms, so
+    // every entry over it is priced.
+    let rated_from = seed_monday - Duration::weeks(WEEKS + 1);
+    seeded.piece_work += seed_piecework(pool, member(PIECEWORKER), administrator, rated_from).await?;
+
     // After the days, which a report has to find: through `reports::submit`
     // and the answers a manager gives, so the demo carries the rows - and the
     // notices - a real installation would.
@@ -877,11 +902,84 @@ pub async fn seed(pool: &PgPool, now: DateTime<Utc>) -> Result<Seeded> {
             "notes": seeded.notes,
             "reports": seeded.reports,
             "pay_terms": seeded.pay_terms,
+            "employment": seeded.employment,
+            "piece_work": seeded.piece_work,
         }))
         .record(pool)
         .await;
 
     Ok(seeded)
+}
+
+/// Whose pay has a layer of piecework over a salary: the design lead, paid a
+/// salary and a fee for each illustration - the mixed pay the finance module
+/// was planned for (ADR 0031).
+const PIECEWORKER: &str = "daniel.okafor";
+
+/// The kind of unit the demo prices, and what one pays.
+const PIECE_UNIT: &str = "illustration";
+const PIECE_RATE_EUR: i64 = 85;
+
+/// How many finished tasks get an entry.
+const PIECE_ENTRIES: i64 = 6;
+
+/// Writes the piecework of [`PIECEWORKER`]: a rate from the hire, and an entry
+/// on the day each of his newest finished tasks was finished, tied to it - the
+/// first of them corrected, as an administrator who typed one too few would.
+async fn seed_piecework(pool: &PgPool, person: Uuid, administrator: Uuid, rated_from: chrono::NaiveDate) -> Result<usize> {
+    let mut tx = pool.begin().await?;
+    let rate = piece::CheckedRate {
+        unit: PIECE_UNIT.to_string(),
+        effective_from: rated_from,
+        rate: Decimal::from(PIECE_RATE_EUR),
+        currency: iso_currency::Currency::EUR,
+        note: Some("Agreed at hire".to_string()),
+    };
+    piece::write_rate(&mut *tx, person, &rate, administrator).await?;
+    let mut written = 1;
+
+    // The date a chain first reached a hundred per cent is the day it was
+    // finished.
+    let finished: Vec<(i32, chrono::NaiveDate)> = sqlx::query_as(
+        "SELECT agent_group_id, min(date) FROM tasks
+         WHERE user_id = $1 AND completeness = 100
+         GROUP BY agent_group_id
+         ORDER BY min(date) DESC, agent_group_id
+         LIMIT $2",
+    )
+    .bind(person)
+    .bind(PIECE_ENTRIES)
+    .fetch_all(&mut *tx)
+    .await?;
+
+    let mut first = None;
+    for (index, (group, date)) in finished.iter().enumerate() {
+        let entry = piece::CheckedEntry {
+            date: *date,
+            unit: PIECE_UNIT.to_string(),
+            quantity: if index % 3 == 1 { Decimal::from(2) } else { Decimal::ONE },
+            task: Some(*group),
+            note: None,
+            corrects: None,
+        };
+        let id = piece::write_entry(&mut *tx, person, &entry, administrator).await?;
+        written += 1;
+        if first.is_none() {
+            first = Some((id, entry));
+        }
+    }
+    if let Some((id, entry)) = first {
+        let correction = piece::CheckedEntry {
+            quantity: Decimal::from(3),
+            note: Some("Three, not one: the set was delivered whole".to_string()),
+            corrects: Some(id),
+            ..entry
+        };
+        piece::write_entry(&mut *tx, person, &correction, administrator).await?;
+        written += 1;
+    }
+    tx.commit().await?;
+    Ok(written)
 }
 
 /// Reports one person's finished days of work of the last two weeks, and

@@ -421,7 +421,7 @@ impl Sheet {
 
     /// What `date` was for `member`: [`cell`], given what the sheet holds.
     pub(crate) fn cell(&self, member: &Member, date: NaiveDate) -> Cell {
-        let owed = self.calendar.norm_seconds(date, self.standard_hours, member.work_rate);
+        let owed = self.calendar.norm_seconds(date, self.standard_hours, member.employment.share_on(date));
         let key = (member.id, date);
         cell(date, self.today, self.days.get(&key), owed, self.reports.get(&key).copied())
     }

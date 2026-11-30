@@ -243,7 +243,7 @@ async fn days_table(pool: &PgPool, members: &[Member], range: &Range) -> Result<
             // nothing, and a date with no record owes what the calendar says.
             let owes = day.is_none_or(|day| day.kind.owes_the_norm());
             let norm = if owes {
-                calendar.norm_seconds(date, standard_hours, member.work_rate)
+                calendar.norm_seconds(date, standard_hours, member.employment.share_on(date))
             } else {
                 0
             };
@@ -705,6 +705,7 @@ mod tests {
             last_seen_at: None,
             agents: 0,
             work_rate: Decimal::ONE,
+            employment: crate::employment::Employment::constant(Decimal::ONE),
             norm_seconds: 0,
             due_seconds: 0,
             days_away: 0,

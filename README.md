@@ -72,15 +72,16 @@ can be seen before an agent is installed anywhere.
   team's days and totals with a read token that sees only what its owner sees,
   in columns that stay where they are.
 - **A production calendar and a norm.** Holidays, shortened eves and
-  transferred weekends; a full day per installation and a share of it per
-  person, so half time reads as half time rather than as half-hearted.
+  transferred weekends; a full day per installation and a dated share of it
+  per person, so half time reads as half time and a leaver's norm stops on the
+  day they went.
 - **A privacy policy the server enforces.** Three levels of detail, applied on
   the way in - a field a level excludes never reaches the database.
-- **Pay from the hours tracked.** Hourly, daily or a salary, in any ISO
-  currency, version by version - a raise never reaches back into the months
-  before it - and what the hours earned, date by date, with daily, weekly and
-  rest-day overtime. Computed from the tracker, not from a timesheet taken on
-  trust.
+- **Pay from the hours tracked.** Hourly, daily or a salary prorated by the
+  norm, with piecework on top, in any ISO currency, version by version - a
+  raise never reaches back into the months before it - and what it earned,
+  date by date, with daily, weekly and rest-day overtime. Computed from the
+  tracker, not from a timesheet taken on trust.
 - **Roles and departments.** Admins, managers and employees, with visibility
   rules that keep a manager inside their own department.
 - **An audit log of everything that changes people, departments or tokens.**

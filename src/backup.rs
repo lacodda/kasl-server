@@ -42,7 +42,7 @@ use std::io::{BufRead, Write};
 /// from here, so a backup of an installation's production calendar restored as
 /// an installation with no calendar at all - a full header, a plausible row
 /// count, and the norms silently wrong on every holiday.
-pub const TABLES: [&str; 18] = [
+pub const TABLES: [&str; 21] = [
     "users",
     "departments",
     "agents",
@@ -56,6 +56,15 @@ pub const TABLES: [&str; 18] = [
     // an administrator typed each one in, and a restore without them would
     // bring back an installation where nobody had ever been paid (ADR 0027).
     "pay_terms",
+    // Who was employed when, at what share of a full day. Every norm on every
+    // screen is computed from it, and nothing else in the file can say when
+    // somebody was hired or left (ADR 0030).
+    "employment",
+    // What each unit of piecework pays and the units entered. Typed in by an
+    // administrator, like the terms (ADR 0031). The corrections point at the
+    // entries they replace, checked at commit, so the rows' order is free.
+    "piece_rates",
+    "piece_work",
     "workdays",
     "pauses",
     "tasks",
@@ -446,6 +455,10 @@ mod tests {
             ("day_notes", "users"),
             ("agents", "users"),
             ("read_tokens", "users"),
+            ("pay_terms", "users"),
+            ("employment", "users"),
+            ("piece_rates", "users"),
+            ("piece_work", "users"),
             ("sessions", "users"),
             ("workdays", "users"),
             ("pauses", "workdays"),

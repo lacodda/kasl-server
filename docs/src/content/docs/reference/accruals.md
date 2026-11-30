@@ -1,20 +1,23 @@
 ---
 title: Accruals
-description: GET /api/v1/me/accruals and GET /api/v1/users/{id}/accruals - what the hours earned under the terms in force, date by date, with overtime.
+description: GET /api/v1/me/accruals and GET /api/v1/users/{id}/accruals - what the hours earned under the terms in force, date by date, with overtime, salaries and piecework.
 ---
 
 An accrual is what a person's hours earned under the
 [pay terms](/kasl-server/reference/pay-terms/) in force on each date: an hourly
-rate times the hours, or a day rate times the share of the day, with overtime
-on top. It is **worked out on every read and never stored** - from the days the
-agents sent, the norm of each date and the version of the terms that applied to
-it - so a day uploaded late, or a version back-dated, simply changes the
-answer. Closing a pay period, later in the finance module, is where a period's
-figures stop moving.
+rate times the hours, a day rate times the share of the day, or a salary's
+share of its month, with overtime on top - and, as a layer over any of them,
+their [piecework](/kasl-server/reference/piecework/). It is **worked out on
+every read and never stored** - from the days the agents sent, the norm of each
+date and the versions that applied to it - so a day uploaded late, or a version
+back-dated, simply changes the answer. Closing a pay period, later in the
+finance module, is where a period's figures stop moving.
 
-The module is not bookkeeping: no taxes, no holiday pay, no sick pay. A salary
-is accrued from the next version on. The reasoning is in
-[ADR 0028](https://github.com/lacodda/kasl-server/blob/main/docs/adr/0028-accruals-and-overtime.md).
+The module is not bookkeeping: no taxes, no holiday pay, no sick pay. The
+reasoning is in
+[ADR 0028](https://github.com/lacodda/kasl-server/blob/main/docs/adr/0028-accruals-and-overtime.md)
+and, for salaries and piecework,
+[ADR 0031](https://github.com/lacodda/kasl-server/blob/main/docs/adr/0031-salaries-and-piecework.md).
 
 ## Reading them
 
@@ -33,24 +36,30 @@ $ curl -H "Cookie: kasl_session=..." \
     "lines":[{"kind":"hours","rule":null,"seconds":14400,"share":null,"rate":"20.00","multiplier":"1","amount":"80.00"},
              {"kind":"overtime","rule":"weekly","seconds":18000,"share":null,"rate":"20.00","multiplier":"1.5","amount":"150.00"}],
     "amount":"230.00"}],
- "totals":[{"currency":"USD","amount":"950.00","worked_seconds":162000,"overtime_seconds":18000}],
- "not_accrued":{"no_terms_seconds":0,"salaried_seconds":0,"open_days":0}}
+ "pieces":[
+   {"entry":12,"date":"2026-10-07","unit":"page","quantity":"12","task":{"group":41,"name":"Translate the manual"},
+    "status":"accrued","rate_id":3,"rate":"4.50","currency":"USD","amount":"54.00"}],
+ "totals":[{"currency":"USD","amount":"1004.00","piece_amount":"54.00","worked_seconds":162000,"overtime_seconds":18000}],
+ "not_accrued":{"no_terms_seconds":0,"open_days":0,"no_rate_pieces":0}}
 ```
 
 `from` and `to` are dates, both included, at most 400 days apart. Every stored
-day in the range is listed, oldest first.
+day in the range is listed, oldest first, and every counted entry of piecework
+dated in it.
 
 **A date earns the same whichever range asks.** Friday's weekly overtime
-depends on Monday to Thursday, so the server reads each range out to whole
-Monday-to-Sunday weeks and answers only the dates asked for: Friday alone comes
-to exactly what it comes to inside its week.
+depends on Monday to Thursday, and a salaried date's rounding on the dates
+before it in its month, so the server reads each range from the Monday of the
+week the first of its month falls in, out to the Sunday of its last week, and
+answers only the dates asked for: Friday alone comes to exactly what it comes
+to inside its week and its month.
 
 ## A day
 
 | Field | What it is |
 | --- | --- |
 | `worked_seconds` | the day's figure, as every other screen reads it: start to end, less what was paused; `null` while the day is open |
-| `norm_seconds` | what the date owed: zero on a rest day and on a day of leave |
+| `norm_seconds` | what the date owed: zero on a rest day, on a day of leave, and on a date the person was not [employed](/kasl-server/reference/employment/) |
 | `rest_day` | the calendar asks nothing of the date - a weekend it did not move into the week, or a holiday |
 | `terms` | the version in force on the date: its id, basis and currency |
 | `status` | see below |
@@ -63,7 +72,6 @@ to exactly what it comes to inside its week.
 | `open` | the day has not ended, so it has no total to price yet |
 | `away` | leave or illness with nothing worked; the tracker accrues no holiday or sick pay |
 | `no_terms` | worked, but no terms were in force - which is not a rate of zero |
-| `salaried` | paid by a salary, prorated over its month rather than a date at a time; accrued from the next version on |
 
 ## A line
 
@@ -76,8 +84,15 @@ month add up to the month to the cent.
 | --- | --- | --- |
 | `hours` | `seconds` of ordinary time | the hourly rate |
 | `day` | `share` of the day, to four places | the day rate |
-| `overtime` | `seconds` past a threshold, at the whole `multiplier` | the hourly rate, or the day's hourly equivalent |
-| `overtime_premium` | `seconds` past a threshold that a day rate already pays for, at what the multiplier adds (`0.5` for 1.5) | the day's hourly equivalent |
+| `salary` | `seconds` of the date's norm covered, over `of_seconds`, the month's norm | the salary |
+| `overtime` | `seconds` past a threshold, at the whole `multiplier` | the hourly rate, or the day's or the month's hourly equivalent |
+| `overtime_premium` | `seconds` past a threshold that a day rate or a salary already pays for, at what the multiplier adds (`0.5` for 1.5) | the day's or the month's hourly equivalent |
+
+**A salary line is rounded as a running total over its month**: its `amount`
+is the month so far rounded, less the month before the date rounded. So the
+dates of a month worked in full add up to exactly the salary - which rounding
+each date on its own would miss by a few cents in most months - and a salary
+line differs from its own product by at most one minor unit.
 
 `rule` says which threshold made an hour overtime: `daily`, `weekly` or
 `rest_day`.
@@ -86,6 +101,19 @@ month add up to the month to the cent.
 
 **By the hour:** every hour at the rate, and the hours past a threshold at the
 rate times their multiplier.
+
+**By the month:** each date earns the share of its month that its covered norm
+is - the seconds of the date's norm worked, at most the norm, over the norm of
+its calendar month, at the share of a full day the person owed on that date. A
+month worked in full is the whole salary, whether it has twenty working days or
+twenty-three. A short day earns less of it, a long day no more; a day of leave
+earns nothing, because the tracker accrues no holiday or sick pay; and somebody
+taken on on the 16th, or gone from it, earns the part of the month they were
+there for. Hours past an overtime threshold are paid at the month's hourly
+equivalent - the salary over the month's hours of norm, to four places - with
+an overtime hour inside the norm earning only what its multiplier adds; on a
+rest day nothing is owed, so every hour worked is overtime's to pay or
+nobody's.
 
 **By the day:** the share of the day worked, at most the whole day. The day is
 the date's norm; on a rest day or a day of leave, which owe nothing, it is the
@@ -127,6 +155,24 @@ optional:
 These are starting points to check against the law and the contract, not legal
 advice.
 
+## Piecework
+
+A layer over the basis, priced entry by entry: each counted entry of
+[piecework](/kasl-server/reference/piecework/) dated in the range is its
+`quantity` times the `rate` in force for its unit on its date, rounded once to
+the currency's minor unit. `pieces` lists them beside the days; an entry dated
+before any rate of its kind is `no_rate`, with no amount, and counted in
+`not_accrued.no_rate_pieces`. A corrected entry and a withdrawal are not
+listed - [`GET .../piece-work`](/kasl-server/reference/piecework/#reading-the-work)
+shows them.
+
+## Totals
+
+One entry per currency: amounts in two currencies are never added, until
+exchange rates exist. `amount` is everything accrued in that currency - the
+dates and the pieces - and `piece_amount` the part the pieces came to;
+`worked_seconds` and `overtime_seconds` count the dates accrued in it.
+
 ## Who reads them
 
 | Who | What |
@@ -142,10 +188,7 @@ with the range and never an amount.
 
 ## What it does not do yet
 
-- **Salaries** (`monthly`) are answered as `salaried` and accrued from the next
-  version on.
-- **The threshold at the norm uses today's share of a full day** for every date:
-  a person's share has no history yet, so a part-timer moved to full time
-  back-dated moves the threshold of the past too.
 - **Amounts in different currencies are never added**: `totals` has one entry
   per currency until exchange rates exist.
+- **One-off bonuses and deductions**, and closing a pay period so its figures
+  stop moving, are the next version of the finance module.

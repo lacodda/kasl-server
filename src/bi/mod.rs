@@ -27,13 +27,14 @@ use axum::{
     response::Response,
 };
 use chrono::{DateTime, Utc};
-use rust_decimal::Decimal;
 use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::{
     admin::{Reader, VISIBLE_USERS},
     app::AppState,
+    calendar::Norm,
+    employment::Employment,
     error::ApiError,
     me::{self, Range},
     model::UserRole,
@@ -116,7 +117,6 @@ struct Person {
     active: bool,
     department_id: Option<Uuid>,
     department: Option<String>,
-    work_rate: Decimal,
     created_at: DateTime<Utc>,
 }
 
@@ -124,7 +124,7 @@ async fn people(pool: &PgPool, reader: Reader) -> Result<Table<9>, ApiError> {
     // `AssertSqlSafe` because the only interpolation is `VISIBLE_USERS`, a
     // constant in `admin`; the reader is bound.
     let people: Vec<Person> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT u.id, u.display_name, u.email, u.role, u.active, u.department_id, d.name AS department, u.work_rate, u.created_at
+        "SELECT u.id, u.display_name, u.email, u.role, u.active, u.department_id, d.name AS department, u.created_at
          FROM users u
          LEFT JOIN departments d ON d.id = u.department_id
          WHERE {VISIBLE_USERS}
@@ -135,10 +135,18 @@ async fn people(pool: &PgPool, reader: Reader) -> Result<Table<9>, ApiError> {
     .fetch_all(pool)
     .await?;
 
+    // Each person's share as of today, or the last one they had once they
+    // have left: a description of the person, from their employment
+    // (ADR 0030).
+    let ids: Vec<Uuid> = people.iter().map(|person| person.id).collect();
+    let histories = Employment::load_many(pool, &ids).await?;
+    let today = Norm::today(pool).await?;
+
     let mut table = Table::new(PEOPLE);
     table.rows = people
         .into_iter()
         .map(|person| {
+            let work_rate = histories.get(&person.id).cloned().unwrap_or_default().share_as_of(today);
             [
                 Value::Id(person.id),
                 Value::Text(person.display_name),
@@ -147,7 +155,7 @@ async fn people(pool: &PgPool, reader: Reader) -> Result<Table<9>, ApiError> {
                 Value::Flag(person.active),
                 Value::or_null(person.department_id, Value::Id),
                 Value::or_null(person.department, Value::Text),
-                Value::Share(person.work_rate),
+                Value::Share(work_rate),
                 Value::Instant(person.created_at),
             ]
         })

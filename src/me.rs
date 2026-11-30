@@ -185,11 +185,7 @@ pub async fn days_for(pool: &PgPool, user_id: Uuid, range: &Range) -> Result<Day
     let away: Vec<NaiveDate> = days.iter().filter(|day| !day.kind.owes_the_norm()).map(|day| day.date).collect();
 
     for day in &mut days {
-        day.norm_seconds = if day.kind.owes_the_norm() {
-            calendar.norm_seconds(day.date, norm.standard_hours, norm.work_rate)
-        } else {
-            0
-        };
+        day.norm_seconds = if day.kind.owes_the_norm() { norm.seconds_on(&calendar, day.date) } else { 0 };
     }
 
     let worked_seconds = days.iter().filter_map(|day| day.worked_seconds).sum();
@@ -215,7 +211,7 @@ pub async fn days_for(pool: &PgPool, user_id: Uuid, range: &Range) -> Result<Day
             norm_seconds: norm.for_range(&calendar, range.from, range.to, &away),
             due_seconds: norm.due_for_range(&calendar, range.from, range.to, &away, today, today_closed),
             standard_hours: norm.standard_hours,
-            work_rate: norm.work_rate,
+            work_rate: norm.employment.share_as_of(range.to.min(today)),
         },
         worked_seconds,
         days,

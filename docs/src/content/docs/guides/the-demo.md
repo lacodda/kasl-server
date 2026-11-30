@@ -60,9 +60,12 @@ Saturday it moved into the week.
 
 **The team is paid.** Nine people have [pay terms](/kasl-server/reference/pay-terms/)
 in seven currencies: by the hour and by the day, with overtime past the norm,
-past fixed hours a day and a week, and on rest days - and one salary, which is
-accrued from a later version. The employee was raised three weeks ago, in the
-middle of a week. Signed in as anybody, `GET /api/v1/me/accruals` answers what
+past fixed hours a day and a week, and on rest days - and one salary, prorated
+by the norm date by date, with a fee for each illustration on top
+([piecework](/kasl-server/reference/piecework/)): six of the design lead's
+finished tasks carry an entry, and one entry was corrected. The employee was
+raised three weeks ago, in the middle of a week; the part-timer's share is a
+version of her [employment](/kasl-server/reference/employment/). Signed in as anybody, `GET /api/v1/me/accruals` answers what
 their hours earned ([accruals](/kasl-server/reference/accruals/)); three people
 have no terms, and worked time with none in force is said to be unpriced rather
 than priced at zero.

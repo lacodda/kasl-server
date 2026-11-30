@@ -8,7 +8,7 @@ kasl's own model, so a reader who knows the agent recognizes it:
 
 | Table | Holds |
 | --- | --- |
-| `users` | People and their role: admin, manager, employee |
+| `users` | People, their role - admin, manager, employee - and whether their account is in use |
 | `sessions` | Browser sign-ins; a token hash each, never the token |
 | `departments` | Groups of people, each naming the manager who runs it |
 | `audit_log` | Who did what, to whom, and when; append-only |
@@ -25,6 +25,9 @@ kasl's own model, so a reader who knows the agent recognizes it:
 | `notifications` | What each person was told |
 | `read_tokens` | Tokens a dashboard or Prometheus reads with; a hash each, never the token |
 | `pay_terms` | How each person is paid - basis, rate, currency, from which date, what overtime pays - every version, appended and never rewritten ([ADR 0027](https://github.com/lacodda/kasl-server/blob/main/docs/adr/0027-pay-terms-and-their-history.md), [ADR 0028](https://github.com/lacodda/kasl-server/blob/main/docs/adr/0028-accruals-and-overtime.md)). What the hours earned under them is derived on every read, not stored |
+| `employment` | The share of a full day each person owes, from which date, and when they were not employed - every version, appended and never rewritten; a version may start "from the start", and a date none covers owes a full day ([ADR 0030](https://github.com/lacodda/kasl-server/blob/main/docs/adr/0030-the-employment-history.md)). Every norm reads it |
+| `piece_rates` | What one unit of a kind of piecework pays each person, from which date - every version ([ADR 0031](https://github.com/lacodda/kasl-server/blob/main/docs/adr/0031-salaries-and-piecework.md)) |
+| `piece_work` | Units of work entered for a person on a date, optionally under a kasl task chain by number; a correction names the entry it replaces, and nothing is rewritten |
 
 Two differences from the agent's database are deliberate: instants are stored
 with a time zone (the agent stores bare wall-clock text, which does not survive

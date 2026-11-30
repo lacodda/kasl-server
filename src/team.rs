@@ -36,6 +36,7 @@ use crate::{
     admin::{Reader, VISIBLE_USERS, require_manager_or_admin},
     app::AppState,
     calendar::{Calendar, Norm},
+    employment::Employment,
     error::ApiError,
     heartbeat::{self, Live},
     login::CurrentUser,
@@ -84,9 +85,18 @@ pub struct Member {
     pub last_seen_at: Option<DateTime<Utc>>,
     /// Live agent tokens. Zero explains a silent row without guessing.
     pub agents: i64,
-    /// This person's share of a full day. Carried so a row that is half the
-    /// team's hours can be read as half time rather than as half-hearted.
+    /// This person's share of a full day, as of the range's last date that
+    /// has come - or the last share they had, once they have left. Carried so
+    /// a row that is half the team's hours can be read as half time rather
+    /// than as half-hearted; the norm itself is computed date by date.
+    #[sqlx(default)]
     pub work_rate: Decimal,
+    /// Their employment, which every norm of the row is computed from
+    /// (ADR 0030). Not part of the answer: the exports and the timesheet read
+    /// it to owe each date what the screen owed it.
+    #[sqlx(skip)]
+    #[serde(skip)]
+    pub employment: Employment,
     /// What the range asked of this person, in seconds: the calendar at their
     /// rate, with the days they were away taken out (ADR 0017).
     ///
@@ -169,7 +179,6 @@ pub(crate) async fn members(pool: &PgPool, reader: Reader, range: &Range, only: 
     // constant in `admin`; every value from the request is bound below.
     let members: Vec<Member> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT u.id, u.display_name, u.email, u.active, d.name AS department, u.department_id,
-                u.work_rate,
                 w.days_away,
                 w.days_recorded,
                 w.worked_seconds,
@@ -218,24 +227,29 @@ pub(crate) async fn members(pool: &PgPool, reader: Reader, range: &Range, only: 
     .fetch_all(pool)
     .await?;
 
-    // One calendar for the whole table, and one query for the leave dates.
-    // The norm differs per person only by their rate and by the days they were
-    // away, so nothing here needs a round trip per row.
+    // One calendar for the whole table, one query for the leave dates and one
+    // for everybody's employment. The norm differs per person only by their
+    // history and by the days they were away, so nothing here needs a round
+    // trip per row.
     let calendar = Calendar::load(pool, range.from, range.to).await?;
     let standard_hours = Norm::standard_hours(pool).await?;
     let away = away_by_user(pool, &members, range).await?;
     let today = Norm::today(pool).await?;
     let closed_today = closed_on(pool, &members, today).await?;
+    let ids: Vec<Uuid> = members.iter().map(|member| member.id).collect();
+    let mut histories = Employment::load_many(pool, &ids).await?;
 
     let mut members = members;
     for member in &mut members {
         let norm = Norm {
             standard_hours,
-            work_rate: member.work_rate,
+            employment: histories.remove(&member.id).unwrap_or_default(),
         };
         let theirs = away.iter().filter(|(id, _)| *id == member.id).map(|(_, date)| *date).collect::<Vec<_>>();
         member.norm_seconds = norm.for_range(&calendar, range.from, range.to, &theirs);
         member.due_seconds = norm.due_for_range(&calendar, range.from, range.to, &theirs, today, closed_today.contains(&member.id));
+        member.work_rate = norm.employment.share_as_of(range.to.min(today));
+        member.employment = norm.employment;
     }
 
     Ok((members, standard_hours))

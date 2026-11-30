@@ -23,15 +23,21 @@
 //!   a multiplier, all three written on it, and its amount is that product
 //!   rounded once.
 //!
+//! A salary is priced date by date like the rest (ADR 0031): each date earns
+//! the share of its month that its covered norm is, and the month's amounts
+//! are rounded as a running total, so a month worked in full comes to exactly
+//! the salary and the dates still add up to the month.
+//!
 //! What this does not accrue is said, not drawn as zero: a day still open, a
-//! date with no terms, a date paid by a salary (accrued from the next version
-//! on), a day of leave.
+//! date with no terms, a day of leave.
 
 use axum::{
     Json,
     extract::{Path, Query, State},
     response::IntoResponse,
 };
+use std::collections::HashMap;
+
 use chrono::{Datelike, Duration, NaiveDate};
 use iso_currency::Currency;
 use rust_decimal::{Decimal, RoundingStrategy};
@@ -41,6 +47,7 @@ use uuid::Uuid;
 
 use super::{
     overtime::{Ladder, Overtime},
+    piece::{self, PieceStatus, PieceView, Priced},
     terms::{self, Basis, RATE_SCALE, Version, in_force},
 };
 use crate::{
@@ -94,9 +101,12 @@ pub enum LineKind {
     Day,
     /// Hours past a threshold, at the multiplier.
     Overtime,
-    /// Hours past a threshold that the day rate already pays for, earning
-    /// only what the multiplier adds to them.
+    /// Hours past a threshold that the day rate or the salary already pays
+    /// for, earning only what the multiplier adds to them.
     OvertimePremium,
+    /// The share of a month's salary a date earns: the seconds of the date's
+    /// norm covered, over the month's norm.
+    Salary,
 }
 
 /// One line of a day's accrual: units, times a rate, times a multiplier.
@@ -104,15 +114,22 @@ pub enum LineKind {
 pub struct Line {
     pub kind: LineKind,
     pub rule: Option<Rule>,
-    /// Seconds, for a line of hours; `None` for a share of a day.
+    /// Seconds, for a line of hours or of a salary; `None` for a share of a
+    /// day.
     pub seconds: Option<i64>,
+    /// For a salary line, the seconds of the month's norm the salary pays
+    /// for: the line is `seconds / of_seconds` of the month.
+    pub of_seconds: Option<i64>,
     /// The share of a day, to four places; `None` for a line of hours.
     pub share: Option<Decimal>,
-    /// Per hour for a line of hours - for a day rate, the hourly equivalent of
-    /// the day, to four places - and per day for the share of a day.
+    /// Per hour for a line of hours - for a day rate or a salary, the hourly
+    /// equivalent of the day or the month, to four places - per day for the
+    /// share of a day, and per month for a salary line.
     pub rate: Decimal,
     pub multiplier: Decimal,
-    /// The product, rounded to the currency's minor unit.
+    /// The product, rounded to the currency's minor unit - for a salary line,
+    /// the month so far rounded less the month before the date rounded, which
+    /// differs from the line's own product by at most one minor unit.
     pub amount: Decimal,
 }
 
@@ -129,9 +146,6 @@ pub enum Status {
     Away,
     /// Worked, but no terms were in force - which is not a rate of zero.
     NoTerms,
-    /// Paid by a salary, which is prorated over its month rather than priced
-    /// a date at a time. Accrued from the version that brings salaries.
-    Salaried,
 }
 
 /// One date's accrual.
@@ -143,8 +157,8 @@ pub struct DayAccrual {
     /// a holiday.
     pub rest_day: bool,
     pub worked_seconds: Option<i64>,
-    /// What the date owed, as the norm module says it: zero on a rest day and
-    /// on a day of leave.
+    /// What the date owed, as the norm module says it: zero on a rest day, on
+    /// a day of leave, and on a date the person was not employed.
     pub norm_seconds: i64,
     pub status: Status,
     /// The version in force on the date, when there is one.
@@ -163,9 +177,12 @@ pub struct TermsRef {
 }
 
 /// The rest of what an accrual reads.
+///
+/// The calendar must hold every month the days touch, whole: a salary is a
+/// share of its month's norm.
 pub struct Inputs<'a> {
     pub calendar: &'a Calendar,
-    pub norm: Norm,
+    pub norm: &'a Norm,
     pub versions: &'a [Version],
 }
 
@@ -175,15 +192,39 @@ pub fn monday_of(date: NaiveDate) -> NaiveDate {
     date - Duration::days(i64::from(date.weekday().num_days_from_monday()))
 }
 
+/// The first day of a date's month.
+pub fn first_of_month(date: NaiveDate) -> NaiveDate {
+    date.with_day(1).expect("every month has a first day")
+}
+
+/// The last day of a date's month.
+pub fn last_of_month(date: NaiveDate) -> NaiveDate {
+    let first = first_of_month(date);
+    let next = if first.month() == 12 {
+        NaiveDate::from_ymd_opt(first.year() + 1, 1, 1)
+    } else {
+        NaiveDate::from_ymd_opt(first.year(), first.month() + 1, 1)
+    };
+    next.and_then(|next| next.pred_opt()).unwrap_or(NaiveDate::MAX)
+}
+
+/// A salary's month so far: the exact amount its dates earned, and what that
+/// came to rounded. Keyed by the month and the version, so a raise in the
+/// middle of a month rounds each part on its own.
+type Running = HashMap<(i32, u32, i64), (Decimal, Decimal)>;
+
 /// Accrues every day given.
 ///
 /// `days` are one person's, and must hold every stored day of each week they
-/// touch - a weekly threshold reads the days before the one it prices. The
-/// handler reads whole weeks and keeps the dates it was asked for.
+/// touch - a weekly threshold reads the days before the one it prices - and
+/// of each month they touch from its first day - a salary's running total
+/// reads the dates before the one it prices. The handler reads whole weeks
+/// from the first of the month and keeps the dates it was asked for.
 pub fn accrue(inputs: &Inputs, days: &[Worked]) -> Vec<DayAccrual> {
     let mut days: Vec<Worked> = days.to_vec();
     days.sort_by_key(|day| day.date);
 
+    let mut running = Running::new();
     let mut accrued = Vec::with_capacity(days.len());
     for week in days.chunk_by(|a, b| monday_of(a.date) == monday_of(b.date)) {
         let monday = monday_of(week[0].date);
@@ -196,7 +237,7 @@ pub fn accrue(inputs: &Inputs, days: &[Worked]) -> Vec<DayAccrual> {
         // - hours are hours, whatever terms they fell under.
         let mut ordinary_before = 0;
         for day in week {
-            let (accrual, ordinary) = accrue_day(inputs, day, week_norm, ordinary_before);
+            let (accrual, ordinary) = accrue_day(inputs, day, week_norm, ordinary_before, &mut running);
             ordinary_before += ordinary;
             accrued.push(accrual);
         }
@@ -206,8 +247,9 @@ pub fn accrue(inputs: &Inputs, days: &[Worked]) -> Vec<DayAccrual> {
 
 /// One date, given the week so far. Answers the accrual and the ordinary
 /// seconds the date adds to its week.
-fn accrue_day(inputs: &Inputs, day: &Worked, week_norm: i64, ordinary_before: i64) -> (DayAccrual, i64) {
-    let Norm { standard_hours, work_rate } = inputs.norm;
+fn accrue_day(inputs: &Inputs, day: &Worked, week_norm: i64, ordinary_before: i64, running: &mut Running) -> (DayAccrual, i64) {
+    let standard_hours = inputs.norm.standard_hours;
+    let work_rate = inputs.norm.share_on(day.date);
     let rest_day = inputs.calendar.hours_on(day.date, standard_hours) == Decimal::ZERO;
     let norm_seconds = if day.kind.owes_the_norm() {
         inputs.calendar.norm_seconds(day.date, standard_hours, work_rate)
@@ -245,7 +287,6 @@ fn accrue_day(inputs: &Inputs, day: &Worked, week_norm: i64, ordinary_before: i6
     accrual.status = match version {
         _ if worked == 0 && !day.kind.owes_the_norm() => Status::Away,
         None => Status::NoTerms,
-        Some(version) if version.basis == Basis::Monthly => Status::Salaried,
         Some(_) => Status::Accrued,
     };
     if let (Status::Accrued, Some(version)) = (accrual.status, version) {
@@ -256,7 +297,15 @@ fn accrue_day(inputs: &Inputs, day: &Worked, week_norm: i64, ordinary_before: i6
                 let day_seconds = day_seconds(norm_seconds, standard_hours, work_rate);
                 daily_lines(&stretches, worked, day_seconds, version.rate, minor)
             }
-            Basis::Monthly => unreachable!("a salaried date is not priced here"),
+            Basis::Monthly => {
+                let (first, last) = (first_of_month(day.date), last_of_month(day.date));
+                let month = Month {
+                    seconds: inputs.calendar.norm_seconds_over(first, last, standard_hours, work_rate),
+                    installation_seconds: inputs.calendar.norm_seconds_over(first, last, standard_hours, Decimal::ONE),
+                };
+                let so_far = running.entry((day.date.year(), day.date.month(), version.id)).or_default();
+                salary_lines(&stretches, worked, norm_seconds, month, version.rate, minor, so_far)
+            }
         };
         accrual.amount = Some(accrual.lines.iter().map(|line| line.amount).sum());
     }
@@ -392,6 +441,7 @@ fn hourly_lines(stretches: &[Stretch], rate: Decimal, minor: u32) -> Vec<Line> {
             kind: if stretch.rule.is_some() { LineKind::Overtime } else { LineKind::Hours },
             rule: stretch.rule,
             seconds: Some(stretch.seconds),
+            of_seconds: None,
             share: None,
             rate,
             multiplier: stretch.multiplier,
@@ -416,6 +466,7 @@ fn daily_lines(stretches: &[Stretch], worked: i64, day_seconds: i64, rate: Decim
             kind: LineKind::Day,
             rule: None,
             seconds: None,
+            of_seconds: None,
             share: Some(share),
             rate,
             multiplier: Decimal::ONE,
@@ -423,9 +474,79 @@ fn daily_lines(stretches: &[Stretch], worked: i64, day_seconds: i64, rate: Decim
         });
     }
 
-    let hourly = (rate * Decimal::from(SECONDS_PER_HOUR) / Decimal::from(day_seconds))
+    let hourly = hourly_equivalent(rate, day_seconds);
+    lines.extend(overtime_lines(stretches, covered, hourly, minor));
+    lines
+}
+
+/// The month a salary is a share of, in seconds of norm.
+#[derive(Debug, Clone, Copy)]
+struct Month {
+    /// The month's norm at the person's share of a full day on the date.
+    seconds: i64,
+    /// The month's norm at a full day: what the salary's hourly equivalent is
+    /// measured against for somebody whose share is zero.
+    installation_seconds: i64,
+}
+
+/// A salary: the share of the month the date's covered norm is, and the
+/// hours past a threshold on top at the month's hourly equivalent.
+///
+/// A date covers its norm up to what was worked: a short day earns less of
+/// the month, and a long one no more of it - the hours past the norm are
+/// overtime's to pay, or nobody's, as with a day rate. Each date's month is
+/// its own calendar month at the share the person owed on that date, so a
+/// month worked in full is the whole salary whatever its number of working
+/// days, and a person hired on the 15th earns the part they were there for.
+///
+/// The salary line is rounded as a running total over the month: the date
+/// earns the month so far rounded, less the month before it rounded. So the
+/// dates of a month worked in full add up to exactly the salary, which a
+/// rounding per date would miss by a few cents in most months.
+fn salary_lines(stretches: &[Stretch], worked: i64, norm_seconds: i64, month: Month, rate: Decimal, minor: u32, so_far: &mut (Decimal, Decimal)) -> Vec<Line> {
+    let mut lines = Vec::new();
+    let covered = if month.seconds > 0 { worked.min(norm_seconds) } else { 0 };
+    if covered > 0 {
+        let (exact, rounded) = so_far;
+        *exact += rate * Decimal::from(covered) / Decimal::from(month.seconds);
+        let now = round(*exact, minor);
+        let amount = now - *rounded;
+        *rounded = now;
+        lines.push(Line {
+            kind: LineKind::Salary,
+            rule: None,
+            seconds: Some(covered),
+            of_seconds: Some(month.seconds),
+            share: None,
+            rate,
+            multiplier: Decimal::ONE,
+            amount,
+        });
+    }
+
+    let basis = if month.seconds > 0 { month.seconds } else { month.installation_seconds };
+    if basis > 0 {
+        let hourly = hourly_equivalent(rate, basis);
+        lines.extend(overtime_lines(stretches, covered, hourly, minor));
+    }
+    lines
+}
+
+/// What an hour of a rate per `seconds` comes to, to four places: a day rate
+/// over its day, a salary over its month.
+fn hourly_equivalent(rate: Decimal, seconds: i64) -> Decimal {
+    (rate * Decimal::from(SECONDS_PER_HOUR) / Decimal::from(seconds))
         .round_dp(RATE_SCALE)
-        .normalize();
+        .normalize()
+}
+
+/// The overtime of a day already paid for its first `covered` seconds, at
+/// `hourly` an hour.
+///
+/// An overtime hour inside the covered time is paid once already, so it earns
+/// only what its multiplier adds; one past it earns the whole multiplier.
+fn overtime_lines(stretches: &[Stretch], covered: i64, hourly: Decimal, minor: u32) -> Vec<Line> {
+    let mut lines = Vec::new();
     let mut at = 0;
     for stretch in stretches {
         let (start, end) = (at, at + stretch.seconds);
@@ -441,6 +562,7 @@ fn daily_lines(stretches: &[Stretch], worked: i64, day_seconds: i64, rate: Decim
                 kind: LineKind::OvertimePremium,
                 rule: stretch.rule,
                 seconds: Some(inside),
+                of_seconds: None,
                 share: None,
                 rate: hourly,
                 multiplier: premium,
@@ -452,6 +574,7 @@ fn daily_lines(stretches: &[Stretch], worked: i64, day_seconds: i64, rate: Decim
                 kind: LineKind::Overtime,
                 rule: stretch.rule,
                 seconds: Some(outside),
+                of_seconds: None,
                 share: None,
                 rate: hourly,
                 multiplier: stretch.multiplier,
@@ -470,10 +593,14 @@ pub struct Accruals {
     pub user_id: Uuid,
     pub from: NaiveDate,
     pub to: NaiveDate,
-    /// Every stored day in the range, oldest first.
+    /// Every stored day in the range, oldest first: the basis.
     pub days: Vec<DayView>,
-    /// What the accrued dates came to, one entry per currency: amounts in two
-    /// currencies are never added (exchange rates are a later version).
+    /// Every counted entry of piecework dated in the range, oldest first: a
+    /// layer over the basis, priced entry by entry (ADR 0031).
+    pub pieces: Vec<PieceView>,
+    /// What the accrued dates and pieces came to, one entry per currency:
+    /// amounts in two currencies are never added (exchange rates are a later
+    /// version).
     pub totals: Vec<Total>,
     /// What was worked and not priced, and why.
     pub not_accrued: NotAccrued,
@@ -498,6 +625,7 @@ pub struct LineView {
     pub kind: LineKind,
     pub rule: Option<Rule>,
     pub seconds: Option<i64>,
+    pub of_seconds: Option<i64>,
     pub share: Option<String>,
     pub rate: String,
     pub multiplier: String,
@@ -507,7 +635,10 @@ pub struct LineView {
 #[derive(Debug, Serialize)]
 pub struct Total {
     pub currency: String,
+    /// Everything in this currency: the dates and the pieces.
     pub amount: String,
+    /// Of that, what the pieces came to.
+    pub piece_amount: String,
     /// Seconds worked on the dates accrued in this currency.
     pub worked_seconds: i64,
     /// Of those, the seconds past a threshold.
@@ -518,10 +649,32 @@ pub struct Total {
 pub struct NotAccrued {
     /// Seconds worked on dates with no terms in force.
     pub no_terms_seconds: i64,
-    /// Seconds worked on dates paid by a salary.
-    pub salaried_seconds: i64,
     /// Days still open.
     pub open_days: i64,
+    /// Counted entries of piecework with no rate for their unit in force on
+    /// their date.
+    pub no_rate_pieces: i64,
+}
+
+/// A currency's running sums, while the totals are added up.
+#[derive(Default)]
+struct Sums {
+    amount: Decimal,
+    piece_amount: Decimal,
+    worked_seconds: i64,
+    overtime_seconds: i64,
+}
+
+/// The sums of `currency`, started when it first appears.
+fn sums_of<'a>(totals: &'a mut Vec<(String, Sums)>, currency: &str) -> &'a mut Sums {
+    let index = match totals.iter().position(|(code, _)| code == currency) {
+        Some(index) => index,
+        None => {
+            totals.push((currency.to_string(), Sums::default()));
+            totals.len() - 1
+        }
+    };
+    &mut totals[index].1
 }
 
 impl DayView {
@@ -541,6 +694,7 @@ impl DayView {
                     kind: line.kind,
                     rule: line.rule,
                     seconds: line.seconds,
+                    of_seconds: line.of_seconds,
                     share: line.share.map(|share| share.normalize().to_string()),
                     rate: terms::written(line.rate, &currency),
                     multiplier: line.multiplier.normalize().to_string(),
@@ -553,9 +707,10 @@ impl DayView {
     }
 }
 
-/// Builds the answer from the accruals of the dates asked for.
-pub fn summarize(user_id: Uuid, range: &Range, accruals: Vec<DayAccrual>) -> Accruals {
-    let mut totals: Vec<(String, Decimal, i64, i64)> = Vec::new();
+/// Builds the answer from the accruals of the dates asked for and the pieces
+/// dated in the range, with the names of the tasks the pieces were done under.
+pub fn summarize(user_id: Uuid, range: &Range, accruals: Vec<DayAccrual>, pieces: &[Priced], task_names: &HashMap<i32, String>) -> Accruals {
+    let mut totals: Vec<(String, Sums)> = Vec::new();
     let mut not_accrued = NotAccrued::default();
     for accrual in &accruals {
         let worked = accrual.worked_seconds.unwrap_or(0);
@@ -568,20 +723,24 @@ pub fn summarize(user_id: Uuid, range: &Range, accruals: Vec<DayAccrual>) -> Acc
                     .filter(|line| matches!(line.kind, LineKind::Overtime | LineKind::OvertimePremium))
                     .filter_map(|line| line.seconds)
                     .sum();
-                let amount = accrual.amount.unwrap_or_default();
-                match totals.iter_mut().find(|total| total.0 == terms.currency) {
-                    Some(total) => {
-                        total.1 += amount;
-                        total.2 += worked;
-                        total.3 += overtime;
-                    }
-                    None => totals.push((terms.currency.clone(), amount, worked, overtime)),
-                }
+                let sums = sums_of(&mut totals, &terms.currency);
+                sums.amount += accrual.amount.unwrap_or_default();
+                sums.worked_seconds += worked;
+                sums.overtime_seconds += overtime;
             }
             Status::NoTerms => not_accrued.no_terms_seconds += worked,
-            Status::Salaried => not_accrued.salaried_seconds += worked,
             Status::Open => not_accrued.open_days += 1,
             Status::Away => {}
+        }
+    }
+    for priced in pieces {
+        match (priced.status, &priced.rate, priced.amount) {
+            (PieceStatus::Accrued, Some(rate), Some(amount)) => {
+                let sums = sums_of(&mut totals, &rate.currency);
+                sums.amount += amount;
+                sums.piece_amount += amount;
+            }
+            _ => not_accrued.no_rate_pieces += 1,
         }
     }
     totals.sort_by(|a, b| a.0.cmp(&b.0));
@@ -591,13 +750,15 @@ pub fn summarize(user_id: Uuid, range: &Range, accruals: Vec<DayAccrual>) -> Acc
         from: range.from,
         to: range.to,
         days: accruals.into_iter().map(DayView::from_accrual).collect(),
+        pieces: pieces.iter().map(|priced| PieceView::of(priced, task_names)).collect(),
         totals: totals
             .into_iter()
-            .map(|(currency, amount, worked_seconds, overtime_seconds)| Total {
-                amount: terms::written(amount, &currency),
+            .map(|(currency, sums)| Total {
+                amount: terms::written(sums.amount, &currency),
+                piece_amount: terms::written(sums.piece_amount, &currency),
                 currency,
-                worked_seconds,
-                overtime_seconds,
+                worked_seconds: sums.worked_seconds,
+                overtime_seconds: sums.overtime_seconds,
             })
             .collect(),
         not_accrued,
@@ -607,9 +768,12 @@ pub fn summarize(user_id: Uuid, range: &Range, accruals: Vec<DayAccrual>) -> Acc
 /// One person's accruals over a range, whoever is asking. Callers check who
 /// may read them first.
 pub async fn accruals_for(pool: &PgPool, user_id: Uuid, range: &Range) -> Result<Accruals, ApiError> {
-    // Whole weeks: a date's weekly overtime depends on the days before it in
-    // its week, and a date must earn the same whichever range asks for it.
-    let first = monday_of(range.from);
+    // Whole weeks from the first of the month: a date's weekly overtime
+    // depends on the days before it in its week, a salaried date's rounding on
+    // the days before it in its month, and a date must earn the same whichever
+    // range asks for it. The calendar covers whole months, which a salary is a
+    // share of.
+    let first = monday_of(first_of_month(range.from));
     let last = monday_of(range.to) + Duration::days(6);
 
     let rows: Vec<(NaiveDate, WorkdayKind, Option<i64>)> = sqlx::query_as(
@@ -627,14 +791,14 @@ pub async fn accruals_for(pool: &PgPool, user_id: Uuid, range: &Range) -> Result
         .map(|(date, kind, worked_seconds)| Worked { date, kind, worked_seconds })
         .collect();
 
-    let calendar = Calendar::load(pool, first, last).await?;
+    let calendar = Calendar::load(pool, first_of_month(first), last_of_month(last)).await?;
     let norm = Norm::load(pool, user_id).await?;
     let versions = terms::versions_of(pool, user_id).await?;
 
     let accruals = accrue(
         &Inputs {
             calendar: &calendar,
-            norm,
+            norm: &norm,
             versions: &versions,
         },
         &days,
@@ -642,7 +806,14 @@ pub async fn accruals_for(pool: &PgPool, user_id: Uuid, range: &Range) -> Result
     .into_iter()
     .filter(|accrual| accrual.date >= range.from && accrual.date <= range.to)
     .collect();
-    Ok(summarize(user_id, range, accruals))
+
+    // The layer: the pieces dated in the range, each priced on its own - no
+    // week or month around it changes what an entry earns.
+    let entries = piece::entries_in(pool, user_id, range).await?;
+    let pieces = piece::price(&entries, &piece::rates_of(pool, user_id).await?);
+    let groups: Vec<i32> = pieces.iter().filter_map(|priced| priced.task_group).collect();
+    let task_names = piece::task_names(pool, user_id, &groups).await?;
+    Ok(summarize(user_id, range, accruals, &pieces, &task_names))
 }
 
 /// The person's own accruals.
@@ -722,10 +893,7 @@ mod tests {
     }
 
     fn full_time() -> Norm {
-        Norm {
-            standard_hours: Decimal::from(8),
-            work_rate: Decimal::ONE,
-        }
+        Norm::constant(Decimal::from(8), Decimal::ONE)
     }
 
     fn work(day: &str, worked: Option<i64>) -> Worked {
@@ -762,7 +930,14 @@ mod tests {
     }
 
     fn run(calendar: &Calendar, norm: Norm, versions: &[Version], days: &[Worked]) -> Vec<DayAccrual> {
-        accrue(&Inputs { calendar, norm, versions }, days)
+        accrue(
+            &Inputs {
+                calendar,
+                norm: &norm,
+                versions,
+            },
+            days,
+        )
     }
 
     fn amounts(accruals: &[DayAccrual]) -> Vec<Option<Decimal>> {
@@ -848,10 +1023,7 @@ mod tests {
         );
 
         // Half time: the norm is four hours, and so is the threshold.
-        let half = Norm {
-            standard_hours: Decimal::from(8),
-            work_rate: decimal("0.5"),
-        };
+        let half = Norm::constant(Decimal::from(8), decimal("0.5"));
         let accruals = run(&Calendar::empty(), half, &versions, &[work("2026-11-09", hours(5))]);
         assert_eq!(overtime(&accruals[0]), [(hours(1), decimal("1.5"))]);
     }
@@ -1039,29 +1211,20 @@ mod tests {
     fn a_day_rate_on_a_rest_day_is_measured_against_the_persons_own_day() {
         // A Saturday owes nothing, and a share of nothing is undefined: four
         // hours of a half-timer's four-hour day is the whole day.
-        let half = Norm {
-            standard_hours: Decimal::from(8),
-            work_rate: decimal("0.5"),
-        };
+        let half = Norm::constant(Decimal::from(8), decimal("0.5"));
         let versions = [version(1, "2026-01-01", Basis::Daily, "100", "USD", Overtime::default())];
         let accruals = run(&Calendar::empty(), half, &versions, &[work("2026-11-14", hours(2))]);
         assert_eq!(accruals[0].amount, Some(decimal("50")));
 
         // Nobody's day is zero: with no share at all, the installation's.
-        let none = Norm {
-            standard_hours: Decimal::from(8),
-            work_rate: Decimal::ZERO,
-        };
+        let none = Norm::constant(Decimal::from(8), Decimal::ZERO);
         let accruals = run(&Calendar::empty(), none, &versions, &[work("2026-11-09", hours(2))]);
         assert_eq!(accruals[0].amount, Some(decimal("25")));
     }
 
     #[test]
     fn what_is_not_accrued_is_said_not_drawn_as_zero() {
-        let versions = [
-            version(1, "2026-11-10", Basis::Hourly, "10", "USD", Overtime::default()),
-            version(2, "2026-11-12", Basis::Monthly, "5000", "USD", Overtime::default()),
-        ];
+        let versions = [version(1, "2026-11-10", Basis::Hourly, "10", "USD", Overtime::default())];
         let away = Worked {
             date: date("2026-11-11"),
             kind: WorkdayKind::Vacation,
@@ -1071,11 +1234,11 @@ mod tests {
             &Calendar::empty(),
             full_time(),
             &versions,
-            &[work("2026-11-09", hours(8)), work("2026-11-10", None), away, work("2026-11-12", hours(8))],
+            &[work("2026-11-09", hours(8)), work("2026-11-10", None), away],
         );
         let statuses: Vec<Status> = accruals.iter().map(|accrual| accrual.status).collect();
-        assert_eq!(statuses, [Status::NoTerms, Status::Open, Status::Away, Status::Salaried]);
-        assert_eq!(amounts(&accruals), [None, None, None, None]);
+        assert_eq!(statuses, [Status::NoTerms, Status::Open, Status::Away]);
+        assert_eq!(amounts(&accruals), [None, None, None]);
     }
 
     #[test]
@@ -1162,18 +1325,265 @@ mod tests {
             daily: Some(then(after("6", "1.5"), "3", "2")),
             ..Overtime::default()
         };
-        for basis in [Basis::Hourly, Basis::Daily] {
+        for basis in [Basis::Hourly, Basis::Daily, Basis::Monthly] {
             let versions = [version(1, "2026-01-01", basis, "123.4567", "USD", rules)];
             let accruals = run(&Calendar::empty(), full_time(), &versions, &[work("2026-11-09", Some(10 * 3600 + 1234))]);
             assert!(accruals[0].lines.len() > 2, "{basis:?} has lines of every kind to check");
             for line in &accruals[0].lines {
-                let product = match (line.seconds, line.share) {
-                    (Some(seconds), None) => Decimal::from(seconds) * line.rate * line.multiplier / Decimal::from(3600),
-                    (None, Some(share)) => share * line.rate * line.multiplier,
-                    other => panic!("a line is hours or a share, not {other:?}"),
+                let product = match (line.seconds, line.of_seconds, line.share) {
+                    (Some(seconds), None, None) => Decimal::from(seconds) * line.rate * line.multiplier / Decimal::from(3600),
+                    (Some(seconds), Some(of), None) => Decimal::from(seconds) / Decimal::from(of) * line.rate * line.multiplier,
+                    (None, None, Some(share)) => share * line.rate * line.multiplier,
+                    other => panic!("a line is hours, a share of a month or a share of a day, not {other:?}"),
                 };
+                // The first date of its month: the running total is the line.
                 assert_eq!(line.amount, round(product, 2), "{line:?}");
             }
+        }
+    }
+
+    // Salaries ------------------------------------------------------------------
+
+    /// Every working day of November 2026 at `worked`: twenty-one of them.
+    fn november(worked: Option<i64>) -> Vec<Worked> {
+        let mut days = Vec::new();
+        let mut day = date("2026-11-01");
+        while day.month() == 11 {
+            if !crate::calendar::is_weekend(day) {
+                days.push(Worked {
+                    date: day,
+                    kind: WorkdayKind::Work,
+                    worked_seconds: worked,
+                });
+            }
+            day = day.succ_opt().unwrap();
+        }
+        days
+    }
+
+    fn total(accruals: &[DayAccrual]) -> Decimal {
+        accruals.iter().filter_map(|accrual| accrual.amount).sum()
+    }
+
+    fn salary(rate: &str, overtime: Overtime) -> [Version; 1] {
+        [version(1, "2026-01-01", Basis::Monthly, rate, "USD", overtime)]
+    }
+
+    fn employed(spans: &[(&str, Option<&str>)]) -> Norm {
+        let spans = spans
+            .iter()
+            .enumerate()
+            .map(|(index, (from, share))| crate::employment::Span {
+                id: index as i64 + 1,
+                effective_from: (*from != "start").then(|| date(from)),
+                work_rate: share.map(decimal),
+            })
+            .collect();
+        Norm {
+            standard_hours: Decimal::from(8),
+            employment: crate::employment::Employment::new(spans),
+        }
+    }
+
+    #[test]
+    fn a_month_worked_in_full_is_exactly_the_salary() {
+        // 5000 over twenty-one days is 238.0952... a day: rounded date by date
+        // the month would come to 5000.10. The running total gives exactly
+        // the salary, and every date is still within a cent of its share.
+        let days = november(hours(8));
+        assert_eq!(days.len(), 21);
+        let accruals = run(&Calendar::empty(), full_time(), &salary("5000", Overtime::default()), &days);
+        assert_eq!(total(&accruals), decimal("5000.00"));
+        for accrual in &accruals {
+            assert_eq!(accrual.status, Status::Accrued);
+            let line = &accrual.lines[0];
+            assert_eq!((line.kind, line.seconds, line.of_seconds), (LineKind::Salary, hours(8), Some(21 * 8 * 3600)));
+            let share = decimal("5000") / Decimal::from(21);
+            assert!((line.amount - share).abs() < decimal("0.01"), "{} is within a cent of its share", line.amount);
+        }
+
+        // A month of twenty days is the same salary, not less of it.
+        let calendar = Calendar::from_days(vec![CalendarDay {
+            date: date("2026-11-11"),
+            kind: CalendarDayKind::Holiday,
+            note: None,
+        }]);
+        let without_the_holiday: Vec<Worked> = november(hours(8)).into_iter().filter(|day| day.date != date("2026-11-11")).collect();
+        let accruals = run(&calendar, full_time(), &salary("5000", Overtime::default()), &without_the_holiday);
+        assert_eq!(total(&accruals), decimal("5000.00"));
+    }
+
+    #[test]
+    fn a_short_day_earns_less_of_the_month_and_a_long_one_no_more() {
+        let versions = salary("5040", Overtime::default());
+        // 168 hours in the month: 30 an hour of norm.
+        let accruals = run(
+            &Calendar::empty(),
+            full_time(),
+            &versions,
+            &[work("2026-11-09", hours(4)), work("2026-11-10", hours(11)), work("2026-11-11", Some(0))],
+        );
+        assert_eq!(amounts(&accruals), [Some(decimal("120")), Some(decimal("240")), Some(decimal("0"))]);
+        assert!(accruals[2].lines.is_empty(), "a day not worked earns nothing of the month");
+    }
+
+    #[test]
+    fn leave_is_not_paid_by_the_tracker() {
+        // A week of holiday: those dates are away, and the month comes to the
+        // sixteen days worked - holiday pay is the law's to compute.
+        let days: Vec<Worked> = november(hours(8))
+            .into_iter()
+            .map(|day| {
+                if (date("2026-11-16")..=date("2026-11-20")).contains(&day.date) {
+                    Worked {
+                        kind: WorkdayKind::Vacation,
+                        worked_seconds: Some(0),
+                        ..day
+                    }
+                } else {
+                    day
+                }
+            })
+            .collect();
+        let accruals = run(&Calendar::empty(), full_time(), &salary("2100", Overtime::default()), &days);
+        assert_eq!(accruals.iter().filter(|accrual| accrual.status == Status::Away).count(), 5);
+        assert_eq!(total(&accruals), decimal("1600.00"));
+    }
+
+    #[test]
+    fn somebody_hired_mid_month_earns_the_part_they_were_there_for() {
+        // Hired on the 16th - not employed from the start until then: eleven
+        // of the month's twenty-one days.
+        let norm = employed(&[("start", None), ("2026-11-16", Some("1"))]);
+        let days: Vec<Worked> = november(hours(8)).into_iter().filter(|day| day.date >= date("2026-11-16")).collect();
+        let accruals = run(&Calendar::empty(), norm, &salary("2100", Overtime::default()), &days);
+        assert_eq!(total(&accruals), decimal("1100.00"));
+
+        // And somebody who left on the 16th, the part before it.
+        let norm = employed(&[("2026-11-16", None)]);
+        let accruals = run(&Calendar::empty(), norm, &salary("2100", Overtime::default()), &november(hours(8)));
+        assert_eq!(total(&accruals), decimal("1000.00"), "ten days, and nothing for days worked after leaving");
+    }
+
+    #[test]
+    fn a_part_timer_working_their_norm_earns_the_whole_salary() {
+        // The salary is what their month comes to, at their share: four hours
+        // a day of a half-time norm is the month in full.
+        let half = Norm::constant(Decimal::from(8), decimal("0.5"));
+        let accruals = run(&Calendar::empty(), half, &salary("3000", Overtime::default()), &november(hours(4)));
+        assert_eq!(total(&accruals), decimal("3000.00"));
+    }
+
+    #[test]
+    fn a_share_changed_back_dated_moves_only_the_dates_after_it() {
+        // The defect the employment history was built for: half time moved to
+        // full time from the 16th leaves the first half of the month at half.
+        let norm = employed(&[("start", Some("0.5")), ("2026-11-16", Some("1"))]);
+        let days: Vec<Worked> = november(None)
+            .into_iter()
+            .map(|day| Worked {
+                worked_seconds: if day.date < date("2026-11-16") { hours(4) } else { hours(8) },
+                ..day
+            })
+            .collect();
+        let accruals = run(&Calendar::empty(), norm, &salary("2100", Overtime::default()), &days);
+        let first = accruals.iter().find(|accrual| accrual.date == date("2026-11-02")).unwrap();
+        assert_eq!(first.norm_seconds, 4 * 3600, "the 2nd owed half a day");
+        assert_eq!(total(&accruals), decimal("2100.00"), "both halves worked in full");
+    }
+
+    #[test]
+    fn a_raise_mid_month_rounds_each_part_on_its_own() {
+        let versions = [
+            version(1, "2026-01-01", Basis::Monthly, "2100", "USD", Overtime::default()),
+            version(2, "2026-11-16", Basis::Monthly, "4200", "USD", Overtime::default()),
+        ];
+        let accruals = run(&Calendar::empty(), full_time(), &versions, &november(hours(8)));
+        // Ten days of 2100 and eleven of 4200, each a twenty-first.
+        assert_eq!(total(&accruals), decimal("3200.00"));
+    }
+
+    #[test]
+    fn a_salarys_overtime_is_paid_at_the_months_hourly_equivalent() {
+        // 5040 over the month's 168 hours is 30 an hour. Ten hours with 1.5
+        // past the norm: the day's share, and two hours at 45.
+        let rules = Overtime {
+            daily: Some(past_norm("1.5")),
+            rest_days: Some(decimal("2")),
+            ..Overtime::default()
+        };
+        let accruals = run(
+            &Calendar::empty(),
+            full_time(),
+            &salary("5040", rules),
+            &[work("2026-11-09", hours(10)), work("2026-11-14", hours(3))],
+        );
+        assert_eq!(
+            lines(&accruals[0]),
+            [
+                (LineKind::Salary, None, hours(8), Decimal::ONE, decimal("240")),
+                (LineKind::Overtime, Some(Rule::Daily), hours(2), decimal("1.5"), decimal("90")),
+            ]
+        );
+        // A Saturday owes nothing, so none of it is the salary's: all of it is
+        // overtime at the rest day's multiplier.
+        assert_eq!(
+            lines(&accruals[1]),
+            [(LineKind::Overtime, Some(Rule::RestDay), hours(3), decimal("2"), decimal("180"))]
+        );
+
+        // Without a rest-day rule, a Saturday adds nothing to a salary.
+        let accruals = run(
+            &Calendar::empty(),
+            full_time(),
+            &salary("5040", Overtime::default()),
+            &[work("2026-11-14", hours(3))],
+        );
+        assert_eq!(accruals[0].amount, Some(decimal("0")));
+    }
+
+    #[test]
+    fn a_salaried_date_earns_the_same_whichever_range_asks() {
+        // The handler reads whole weeks from the first of the month. Accrue
+        // three months at once, then every date with only its month so far and
+        // its week: every date must come to the same amount, and every month
+        // to its salary where it was worked in full.
+        let rules = Overtime {
+            weekly: Some(after("40", "1.5")),
+            ..Overtime::default()
+        };
+        let versions = [version(1, "2026-01-01", Basis::Monthly, "4321.09", "USD", rules)];
+        let start = date("2026-09-01");
+        let days: Vec<Worked> = (0..91)
+            .map(|offset| start + Duration::days(offset))
+            .filter(|day| !crate::calendar::is_weekend(*day))
+            .map(|day| Worked {
+                date: day,
+                kind: WorkdayKind::Work,
+                worked_seconds: hours(8).map(|eight| eight + i64::from(day.day() % 3) * 1800),
+            })
+            .collect();
+        let calendar = Calendar::empty();
+        let whole = run(&calendar, full_time(), &versions, &days);
+
+        for day in &days {
+            let from = monday_of(first_of_month(day.date));
+            let to = monday_of(day.date) + Duration::days(6);
+            let part: Vec<Worked> = days.iter().filter(|other| other.date >= from && other.date <= to).copied().collect();
+            let alone = run(&calendar, full_time(), &versions, &part);
+            let mine = alone.iter().find(|accrual| accrual.date == day.date).unwrap();
+            let in_whole = whole.iter().find(|accrual| accrual.date == day.date).unwrap();
+            assert_eq!(mine.lines, in_whole.lines, "{} earns the same with its month so far", day.date);
+        }
+        for month in [9, 10, 11] {
+            let salary: Decimal = whole
+                .iter()
+                .filter(|accrual| accrual.date.month() == month)
+                .flat_map(|accrual| &accrual.lines)
+                .filter(|line| line.kind == LineKind::Salary)
+                .map(|line| line.amount)
+                .sum();
+            assert_eq!(salary, decimal("4321.09"), "month {month} was worked in full");
         }
     }
 
@@ -1204,15 +1614,37 @@ mod tests {
             from: date("2026-11-09"),
             to: date("2026-11-15"),
         };
-        let summary = summarize(Uuid::nil(), &range, accruals);
-        let totals: Vec<(&str, &str)> = summary.totals.iter().map(|total| (total.currency.as_str(), total.amount.as_str())).collect();
-        assert_eq!(totals, [("EUR", "72.00"), ("USD", "160.00")]);
+        let pieces = [Priced {
+            entry: 1,
+            date: date("2026-11-10"),
+            unit: "page".to_string(),
+            quantity: decimal("3"),
+            task_group: None,
+            status: PieceStatus::Accrued,
+            rate: Some(piece::RateRef {
+                id: 1,
+                rate: decimal("5"),
+                currency: "EUR".to_string(),
+            }),
+            amount: Some(decimal("15")),
+        }];
+        let summary = summarize(Uuid::nil(), &range, accruals, &pieces, &HashMap::new());
+        let totals: Vec<(&str, &str, &str)> = summary
+            .totals
+            .iter()
+            .map(|total| (total.currency.as_str(), total.amount.as_str(), total.piece_amount.as_str()))
+            .collect();
+        assert_eq!(
+            totals,
+            [("EUR", "87.00", "15.00"), ("USD", "160.00", "0.00")],
+            "a piece adds to its own currency"
+        );
     }
 
     #[test]
     fn the_wire_names_are_the_contract() {
         assert_eq!(serde_json::to_value(Status::NoTerms).unwrap(), "no_terms");
-        assert_eq!(serde_json::to_value(Status::Salaried).unwrap(), "salaried");
+        assert_eq!(serde_json::to_value(LineKind::Salary).unwrap(), "salary");
         assert_eq!(serde_json::to_value(Rule::RestDay).unwrap(), "rest_day");
         assert_eq!(serde_json::to_value(LineKind::OvertimePremium).unwrap(), "overtime_premium");
     }

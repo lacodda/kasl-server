@@ -208,6 +208,14 @@ async fn run_import(pool: &sqlx::PgPool, args: ImportArgs) -> Result<()> {
         println!("skipped {} rows whose timestamps could not be read", summary.skipped_unreadable);
     }
 
+    let outside = import::outside_employment(pool, user_id, &days).await?;
+    if outside > 0 {
+        println!(
+            "{outside} of these days fall outside {}'s employment, so they owe no norm; if they were employed then,              record the hire with POST /api/v1/users/{user_id}/employment",
+            args.user
+        );
+    }
+
     if args.dry_run {
         println!("dry run: nothing was written");
         return Ok(());

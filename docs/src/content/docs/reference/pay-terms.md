@@ -18,7 +18,7 @@ stays, and keeps governing the dates before the raise. The reasoning is in
 | Field | What it is |
 | --- | --- |
 | `effective_from` | the first date the version applies to |
-| `basis` | `hourly` (per hour worked), `daily` (per day worked) or `monthly` (a salary) |
+| `basis` | `hourly` (per hour worked), `daily` (per day worked) or `monthly` (a salary, prorated by the norm) |
 | `rate` | the amount per hour, day or month, as a decimal **string** |
 | `currency` | an ISO 4217 code |
 | `note` | why the terms changed, optional - read by the person too |
@@ -42,6 +42,11 @@ before it. Of two with the same start, the one recorded later.
 | `superseded` | corrected: a version with the same start was recorded after it, and this one never applies |
 
 "Today" is the server's date, like every today on this server.
+
+**Piecework is not a basis.** A fee per page or per illustration is a layer
+over whichever basis the terms give - see [piecework](/kasl-server/reference/piecework/).
+So is mixed pay: a salary with piece rates is a `monthly` version plus
+piecework, not a fourth basis.
 
 ## Reading a person's terms
 
@@ -119,6 +124,11 @@ hours then earn is [accruals](/kasl-server/reference/accruals/).
   a daily step or a rest day already paid more for is not counted again.
 - **`rest_days`** - the multiplier of every hour on a date the calendar asks
   nothing of: a weekend not moved into the week, or a holiday.
+
+Under a salary, overtime is paid at the month's hourly equivalent - the salary
+over the month's hours of norm - and an overtime hour inside the norm earns
+only what its multiplier adds, as under a day rate (see
+[accruals](/kasl-server/reference/accruals/#how-a-date-is-priced)).
 
 Every figure is a string. A multiplier is more than `1` - one that paid the same
 would be no rule - at most `10`, with at most four decimal places; hours are

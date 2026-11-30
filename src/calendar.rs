@@ -14,8 +14,10 @@
 //!   also adds.
 //! * **The installation's full day** (`settings.standard_hours`) says what a
 //!   whole day of work is here.
-//! * **A person's share of it** (`users.work_rate`) says whose day is half
-//!   that, and stays half when the other two change.
+//! * **A person's share of it** says whose day is half that, and stays half
+//!   when the other two change. It is a history of its own, dated, with the
+//!   person's hire and departure in it (`employment`, ADR 0030): what a date
+//!   owes is the share in force on that date.
 //!
 //! The norm itself is derived from them on every read. Storing it would put a
 //! second copy of a computed fact next to the rows that produce it, and the
@@ -24,7 +26,7 @@
 
 use axum::{
     Json,
-    extract::{Path, Query, State},
+    extract::{Query, State},
     http::StatusCode,
     response::IntoResponse,
 };
@@ -34,7 +36,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::{app::AppState, audit, error::ApiError, login::CurrentUser, me::Range};
+use crate::{app::AppState, audit, employment::Employment, error::ApiError, login::CurrentUser, me::Range};
 
 /// Seconds in an hour, as a decimal, so an hour figure becomes seconds without
 /// going through a float on the way.
@@ -197,27 +199,45 @@ fn to_seconds(hours: Decimal) -> i64 {
     (hours * Decimal::from(SECONDS_PER_HOUR)).round().to_i64().unwrap_or(0)
 }
 
-/// The installation's full day and one person's share of it.
+/// The installation's full day and one person's employment.
 ///
 /// Carried together because neither means anything alone: the hours without
-/// the rate report a half-time employee as half a person, and the rate without
-/// the hours is a fraction of nothing.
-#[derive(Debug, Clone, Copy)]
+/// the share report a half-time employee as half a person, and the share
+/// without the hours is a fraction of nothing. The share is read per date
+/// (ADR 0030): a change from March leaves February's norm as it was, and a
+/// person owes nothing before they were hired or from the day they left.
+#[derive(Debug, Clone)]
 pub struct Norm {
     pub standard_hours: Decimal,
-    pub work_rate: Decimal,
+    pub employment: Employment,
 }
 
 impl Norm {
-    /// Reads the installation's full day and one person's rate.
+    /// Reads the installation's full day and one person's employment.
     pub async fn load(pool: &PgPool, user_id: Uuid) -> Result<Self, ApiError> {
         let standard_hours = Self::standard_hours(pool).await?;
-        let work_rate: Decimal = sqlx::query_scalar("SELECT work_rate FROM users WHERE id = $1")
-            .bind(user_id)
-            .fetch_optional(pool)
-            .await?
-            .unwrap_or(Decimal::ONE);
-        Ok(Self { standard_hours, work_rate })
+        let employment = Employment::load(pool, user_id).await?;
+        Ok(Self { standard_hours, employment })
+    }
+
+    /// A share that never changed, for as far back as any date goes - what a
+    /// test, or a caller holding one share, starts from.
+    pub fn constant(standard_hours: Decimal, work_rate: Decimal) -> Self {
+        Self {
+            standard_hours,
+            employment: Employment::constant(work_rate),
+        }
+    }
+
+    /// The share of a full day owed on `date`.
+    pub fn share_on(&self, date: NaiveDate) -> Decimal {
+        self.employment.share_on(date)
+    }
+
+    /// The seconds owed on `date` by the calendar alone - before any leave is
+    /// taken out, which is the caller's to know.
+    pub fn seconds_on(&self, calendar: &Calendar, date: NaiveDate) -> i64 {
+        calendar.norm_seconds(date, self.standard_hours, self.share_on(date))
     }
 
     /// The date it is now, as the database has it - the "today" a norm comes
@@ -245,13 +265,16 @@ impl Norm {
     /// removed from the norm rather than counted as worked: a week of holiday
     /// is a week that owes nothing, not a week worked in full.
     pub fn for_range(&self, calendar: &Calendar, from: NaiveDate, to: NaiveDate, away: &[NaiveDate]) -> i64 {
-        let full = calendar.norm_seconds_over(from, to, self.standard_hours, self.work_rate);
-        let excused: i64 = away
-            .iter()
-            .filter(|date| **date >= from && **date <= to)
-            .map(|date| calendar.norm_seconds(*date, self.standard_hours, self.work_rate))
-            .sum();
-        (full - excused).max(0)
+        let mut total = 0;
+        let mut date = from;
+        while date <= to {
+            if !away.contains(&date) {
+                total += self.seconds_on(calendar, date);
+            }
+            let Some(next) = date.succ_opt() else { break };
+            date = next;
+        }
+        total
     }
 
     /// The part of [`Norm::for_range`] that has come due by `today`: every
@@ -289,7 +312,9 @@ pub struct Progress {
     /// The installation's full day, in hours, so a screen can say what a day
     /// is worth without a second request.
     pub standard_hours: Decimal,
-    /// This person's share of it.
+    /// This person's share of it, as of the range's last date that has come
+    /// - or the last share they had, once they have left. A description of
+    /// the person for the screen; the norm above was computed date by date.
     pub work_rate: Decimal,
 }
 
@@ -335,12 +360,6 @@ pub struct CalendarYearInput {
 #[derive(Debug, Deserialize)]
 pub struct StandardHoursInput {
     pub standard_hours: Decimal,
-}
-
-/// A person's share of a full day being set.
-#[derive(Debug, Deserialize)]
-pub struct WorkRateInput {
-    pub work_rate: Decimal,
 }
 
 /// Answers a year of the calendar.
@@ -460,52 +479,6 @@ pub async fn put_standard_hours(
     Ok((StatusCode::OK, Json(serde_json::json!({ "standard_hours": input.standard_hours }))))
 }
 
-/// Sets one person's share of a full day. Administrators only, and recorded.
-///
-/// Its own route rather than a field on the user patch: this is the one
-/// attribute of an account that changes what every screen says about the
-/// person, and an audit entry naming it is easier to find than one that says
-/// "user updated".
-pub async fn put_work_rate(
-    State(state): State<AppState>,
-    user: CurrentUser,
-    Path(target): Path<Uuid>,
-    Json(input): Json<WorkRateInput>,
-) -> Result<impl IntoResponse, ApiError> {
-    user.require_admin()?;
-
-    if input.work_rate < Decimal::ZERO || input.work_rate > Decimal::from(2) {
-        return Err(ApiError::bad_request("a share of a full day is between 0 and 2"));
-    }
-
-    // The previous value comes back from the same statement that replaces it:
-    // reading it first would let two administrators record each other's
-    // starting point.
-    let previous: Option<Decimal> = sqlx::query_scalar(
-        "UPDATE users SET work_rate = $1 FROM (SELECT work_rate FROM users WHERE id = $2) AS before
-         WHERE users.id = $2 RETURNING before.work_rate",
-    )
-    .bind(input.work_rate)
-    .bind(target)
-    .fetch_optional(&state.pool)
-    .await?;
-
-    let Some(previous) = previous else {
-        return Err(ApiError::new(StatusCode::NOT_FOUND, "no such user"));
-    };
-
-    tracing::info!(user = %target, from = %previous, to = %input.work_rate, by = %user.user_id, "changed a work rate");
-    audit::Entry::new(audit::action::WORK_RATE_CHANGED)
-        .by(user.user_id)
-        .by_email(&user.email)
-        .on(target)
-        .with(serde_json::json!({ "from": previous, "to": input.work_rate }))
-        .record(&state.pool)
-        .await;
-
-    Ok((StatusCode::OK, Json(serde_json::json!({ "work_rate": input.work_rate }))))
-}
-
 /// The first and last date of a year, refusing one the calendar cannot hold.
 fn year_bounds(year: i32) -> Result<(NaiveDate, NaiveDate), ApiError> {
     let from = NaiveDate::from_ymd_opt(year, 1, 1).ok_or_else(|| ApiError::bad_request(format!("{year} is not a year")))?;
@@ -601,10 +574,7 @@ mod tests {
     fn leave_is_excused_rather_than_counted_as_worked() {
         // The defect this guards: a fortnight of holiday reported as eighty
         // hours missing.
-        let norm = Norm {
-            standard_hours: eight(),
-            work_rate: Decimal::ONE,
-        };
+        let norm = Norm::constant(eight(), Decimal::ONE);
         let calendar = Calendar::empty();
         let (monday, sunday) = (date("2026-09-14"), date("2026-09-20"));
 
@@ -618,10 +588,7 @@ mod tests {
 
     #[test]
     fn a_running_range_owes_what_has_come_due() {
-        let norm = Norm {
-            standard_hours: eight(),
-            work_rate: Decimal::ONE,
-        };
+        let norm = Norm::constant(eight(), Decimal::ONE);
         let calendar = Calendar::empty();
         let (monday, sunday) = (date("2026-09-14"), date("2026-09-20"));
         let thursday = date("2026-09-17");
@@ -639,10 +606,7 @@ mod tests {
 
     #[test]
     fn a_range_over_is_due_in_full_and_one_to_come_owes_nothing() {
-        let norm = Norm {
-            standard_hours: eight(),
-            work_rate: Decimal::ONE,
-        };
+        let norm = Norm::constant(eight(), Decimal::ONE);
         let calendar = Calendar::empty();
         let (monday, sunday) = (date("2026-09-14"), date("2026-09-20"));
 
@@ -662,10 +626,7 @@ mod tests {
         // Taking Saturday off cannot reduce a norm that never asked for it -
         // otherwise a day of leave on a weekend would quietly credit the week
         // with eight hours nobody was due to work.
-        let norm = Norm {
-            standard_hours: eight(),
-            work_rate: Decimal::ONE,
-        };
+        let norm = Norm::constant(eight(), Decimal::ONE);
         let total = norm.for_range(&Calendar::empty(), date("2026-09-14"), date("2026-09-20"), &[date("2026-09-19")]);
         assert_eq!(total, 5 * 8 * 3600);
     }

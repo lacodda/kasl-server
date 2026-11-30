@@ -268,16 +268,26 @@ async fn the_full_day_and_a_share_of_it_are_recorded_when_changed() {
         .await
         .expect("the seeded employee exists");
 
+    // A share is a version of the person's employment (ADR 0030); this one
+    // from the start, so it is the share of every date.
     let (status, _, body) = server
-        .put_with_cookie(&format!("/api/v1/users/{employee}/work-rate"), Some(&cookie), json!({ "work_rate": 0.5 }))
+        .post_with_cookie(
+            &format!("/api/v1/users/{employee}/employment"),
+            Some(&cookie),
+            json!({ "effective_from": null, "work_rate": 0.5 }),
+        )
         .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(status, StatusCode::CREATED, "{body}");
     assert_eq!(body["work_rate"], 0.5);
 
     let (status, _, _) = server
-        .put_with_cookie(&format!("/api/v1/users/{employee}/work-rate"), Some(&cookie), json!({ "work_rate": 10 }))
+        .post_with_cookie(
+            &format!("/api/v1/users/{employee}/employment"),
+            Some(&cookie),
+            json!({ "effective_from": null, "work_rate": 10 }),
+        )
         .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "ten days in one is a typo, not a rate");
+    assert_eq!(status, StatusCode::BAD_REQUEST, "ten days in one is a typo, not a share");
 
     // Both are figures every screen is computed from, so both leave a trace
     // naming who moved them.
@@ -290,7 +300,7 @@ async fn the_full_day_and_a_share_of_it_are_recorded_when_changed() {
         .map(|entry| entry["action"].as_str().unwrap_or_default())
         .collect();
     assert!(actions.contains(&"calendar.standard_hours_changed"), "{actions:?}");
-    assert!(actions.contains(&"calendar.work_rate_changed"), "{actions:?}");
+    assert!(actions.contains(&"employment.recorded"), "{actions:?}");
 
     server.close().await;
 }
@@ -387,9 +397,13 @@ async fn a_half_time_person_owes_half_the_week() {
         .expect("the seeded employee exists");
 
     let (status, _, _) = server
-        .put_with_cookie(&format!("/api/v1/users/{id}/work-rate"), Some(&admin), json!({ "work_rate": 0.5 }))
+        .post_with_cookie(
+            &format!("/api/v1/users/{id}/employment"),
+            Some(&admin),
+            json!({ "effective_from": null, "work_rate": 0.5 }),
+        )
         .await;
-    assert_eq!(status, StatusCode::OK);
+    assert_eq!(status, StatusCode::CREATED);
 
     let (_, body) = server
         .get_with_cookie(&format!("/api/v1/me/days?from={MONDAY}&to={SUNDAY}"), Some(&employee))
@@ -418,9 +432,13 @@ async fn the_team_table_carries_a_norm_per_person() {
     // Half time, one day of the week on leave, and a working Saturday: all
     // three have to land in one figure.
     let (status, _, _) = server
-        .put_with_cookie(&format!("/api/v1/users/{id}/work-rate"), Some(&admin), json!({ "work_rate": 0.5 }))
+        .post_with_cookie(
+            &format!("/api/v1/users/{id}/employment"),
+            Some(&admin),
+            json!({ "effective_from": null, "work_rate": 0.5 }),
+        )
         .await;
-    assert_eq!(status, StatusCode::OK);
+    assert_eq!(status, StatusCode::CREATED);
 
     let (status, _, _) = server
         .put_with_cookie(

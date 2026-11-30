@@ -360,8 +360,30 @@ fn stored_at(level: PrivacyLevel) -> Vec<Stored> {
         detail: PAY_TERMS,
     });
 
+    // Typed in by an administrator, at every level, like the terms. The share
+    // is what the norm every screen shows is made of, so whoever sees the
+    // days reads it too (ADR 0030).
+    stored.push(Stored {
+        what: "employment",
+        detail: EMPLOYMENT,
+    });
+
+    // A layer of the pay, so read like the pay; the task is kept as a number
+    // and its name read from the task, so the level still decides whether a
+    // name exists at all (ADR 0031).
+    stored.push(Stored {
+        what: "piecework",
+        detail: PIECEWORK,
+    });
+
     stored
 }
+
+/// The employment history, as the manifest names it.
+const EMPLOYMENT: &str = "when you were taken on, the share of a full day you owe from which date, and the day you left if you have, with every earlier version kept and any note on it; your norm on every date is worked out from it; readable by you, by administrators and by the manager of your department";
+
+/// Piecework, as the manifest names it.
+const PIECEWORK: &str = "the units of work an administrator entered for you - how many, of what kind, on which date, and the number of the kasl task they were done under - with every correction kept, and what each kind of unit pays from which date; what they earned is worked out from these whenever it is read, not stored; readable by you and by administrators, not by the manager of your department";
 
 /// The pay terms, as the manifest names them. A constant so the test that
 /// holds the manifest to the access rule reads the same words.
@@ -604,6 +626,27 @@ mod tests {
             assert!(terms.detail.contains("every earlier version"), "{}", terms.detail);
             assert!(terms.detail.contains("overtime"), "the rules are part of the terms: {}", terms.detail);
             assert!(terms.detail.contains("not stored"), "the accruals are derived: {}", terms.detail);
+        }
+    }
+
+    #[test]
+    fn every_level_names_the_employment_and_the_piecework() {
+        // Neither is governed by the level: an administrator types both in.
+        // The share is read with the days; the piecework with the pay.
+        for level in [PrivacyLevel::Full, PrivacyLevel::Moderate, PrivacyLevel::Coarse] {
+            let manifest = manifest(level, None, &Webhooks::default());
+            let find = |what: &str| {
+                manifest
+                    .stored
+                    .iter()
+                    .find(|s| s.what == what)
+                    .unwrap_or_else(|| panic!("{level:?} does not name the {what}"))
+                    .detail
+            };
+            assert!(find("employment").contains("the day you left"), "{}", find("employment"));
+            assert!(find("employment").contains("manager of your department"), "{}", find("employment"));
+            assert!(find("piecework").contains("not by the manager"), "{}", find("piecework"));
+            assert!(find("piecework").contains("every correction kept"), "{}", find("piecework"));
         }
     }
 

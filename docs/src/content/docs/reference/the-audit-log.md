@@ -45,9 +45,19 @@ id, start, basis and currency, whether it has overtime rules - and, for a
 correction, the version it corrects. An administrator reading somebody else's
 terms is `pay_terms.viewed`, and somebody else's
 [accruals](/kasl-server/reference/accruals/) `accruals.viewed`, with the range
-read; reading your own is not recorded. No entry carries a rate or an amount:
-who may read this log and who may read the money are not promised to stay the
-same people.
+read; reading your own is not recorded. [Piecework](/kasl-server/reference/piecework/)
+is the same: `piece_rate.recorded` names the unit, its start and currency,
+`piece_work.recorded` the entry, its date, unit and task and what it corrects,
+and reading somebody else's is `piece_rates.viewed` and `piece_work.viewed`.
+No entry carries a rate, a quantity or an amount: who may read this log and who
+may read the money are not promised to stay the same people.
+
+[Employment](/kasl-server/reference/employment/) is recorded as
+`employment.recorded`, with the version, its start, the share and whether the
+person is employed - the share is not money. Deactivating or reactivating an
+account that writes a version says so in its `user.updated` entry
+(`employment_version`). Entries written before 0.34 carry
+`calendar.work_rate_changed`, the route the history replaced.
 
 Filter with `actor_id`, `target_id`, `action`, `since`, `until`, and page with
 `limit` (500 at most) and `offset`. "Everything that happened to this person" is

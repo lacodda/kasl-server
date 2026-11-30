@@ -24,6 +24,8 @@ use crate::{
     app::AppState,
     audit,
     auth::hash_token,
+    calendar::Norm,
+    employment::{self, Employment},
     error::ApiError,
     login::CurrentUser,
     model::UserRole,
@@ -231,6 +233,9 @@ pub async fn update_user(
         None => None,
     };
 
+    // The account and, when the switch is thrown, the employment it implies -
+    // together or not at all (ADR 0030).
+    let mut tx = state.pool.begin().await?;
     let updated = sqlx::query(
         "UPDATE users SET
              display_name = coalesce($2, display_name),
@@ -244,13 +249,27 @@ pub async fn update_user(
     .bind(patch.role)
     .bind(patch.active)
     .bind(password_hash.as_deref())
-    .execute(&state.pool)
+    .execute(&mut *tx)
     .await?
     .rows_affected();
 
     if updated == 0 {
         return Err(ApiError::new(StatusCode::NOT_FOUND, "no such user"));
     }
+
+    // Deactivating an account is somebody leaving, and reactivating it their
+    // return: recorded in the employment from today, so the norm of a person
+    // who left stops on the day they went - unless the history already says
+    // so, as when an administrator recorded the real leaving date first.
+    let mut employment_version = None;
+    if let Some(active) = patch.active {
+        let today = Norm::today(&state.pool).await?;
+        let history = Employment::load(&state.pool, target).await?;
+        if let Some(version) = employment::on_switch(&history, today, active) {
+            employment_version = Some(employment::write(&mut *tx, target, &version, Some(user.user_id)).await?);
+        }
+    }
+    tx.commit().await?;
 
     // Deactivation and a password change both mean the old sessions should not
     // survive: one is someone leaving, the other is usually a suspicion that
@@ -272,6 +291,7 @@ pub async fn update_user(
             "role": patch.role,
             "active": patch.active,
             "password_reset": patch.password.is_some(),
+            "employment_version": employment_version,
         }))
         .record(&state.pool)
         .await;

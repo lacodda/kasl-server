@@ -178,7 +178,11 @@ export interface Progress {
   due_seconds: number
   /** The installation's full day, in hours. */
   standard_hours: number
-  /** This person's share of it: `0.5` is half time. */
+  /**
+   * This person's share of it as of the range's last date that has come - or
+   * the last share they had, once they have left: `0.5` is half time. The
+   * norm itself was computed date by date.
+   */
   work_rate: number
 }
 
@@ -246,8 +250,9 @@ export interface Member {
   /** Live agent tokens. Zero explains a silent row without guessing. */
   agents: number
   /**
-   * This person's share of a full day. Carried so a row at half the team's
-   * hours reads as half time rather than as half-hearted.
+   * This person's share of a full day, as of the range's last date that has
+   * come. Carried so a row at half the team's hours reads as half time rather
+   * than as half-hearted.
    */
   work_rate: number
   /** What the range asked of them, with days away taken out. */
@@ -269,6 +274,38 @@ export interface TeamResponse {
 }
 
 /** What makes a date unlike the weekday it falls on. */
+/** Where a version of a history stands today, as the server reads it. */
+export type Standing = 'current' | 'upcoming' | 'ended' | 'superseded'
+
+/** One version of a person's employment (ADR 0030). */
+export interface EmploymentVersion {
+  id: number
+  /** `null`: from the start, before every dated version. */
+  effective_from: string | null
+  status: 'employed' | 'not_employed'
+  /** Absent when the person is not employed. */
+  work_rate: number | null
+  note: string | null
+  state: Standing
+  recorded_at: string
+  /** `null` where the server wrote the version itself. */
+  recorded_by: { id: string; name: string } | null
+}
+
+/** A person's employment, latest start first. */
+export interface EmploymentHistory {
+  user_id: string
+  as_of: string
+  employed: boolean
+  work_rate: number
+  versions: EmploymentVersion[]
+}
+
+/** A version to record: a share from a date, or that the person is not employed from it. */
+export type NewEmploymentVersion =
+  | { effective_from: string | null; work_rate: number; note?: string }
+  | { effective_from: string | null; employed: false; note?: string }
+
 export type CalendarDayKind = 'holiday' | 'short_day' | 'working_weekend'
 
 export interface CalendarDay {
@@ -899,9 +936,20 @@ export const api = {
       body: JSON.stringify({ standard_hours }),
     }),
 
-  /** Sets one person's share of a full day. Administrators only. */
-  putWorkRate: (id: string, work_rate: number) =>
-    request<{ work_rate: number }>(`/users/${id}/work-rate`, { method: 'PUT', body: JSON.stringify({ work_rate }) }),
+  /**
+   * One person's employment: the share of a full day they owe, from which
+   * date, and when they were not employed. Administrators, and the managers
+   * who see their days.
+   */
+  employment: (id: string) => request<EmploymentHistory>(`/users/${id}/employment`),
+
+  /**
+   * Records a version of somebody's employment. Administrators only. A share
+   * from a date, or `employed: false`; `effective_from: null` is "from the
+   * start". Answers the whole history.
+   */
+  recordEmployment: (id: string, version: NewEmploymentVersion) =>
+    request<EmploymentHistory>(`/users/${id}/employment`, { method: 'POST', body: JSON.stringify(version) }),
 
   /**
    * What the server has told you. Yours alone: no role reads anybody else's.

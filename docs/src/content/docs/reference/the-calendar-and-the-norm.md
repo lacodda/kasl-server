@@ -15,7 +15,7 @@ Three facts make a norm, and each is stored once
 | --- | --- | --- |
 | Which dates are unlike their weekday | `calendar_days` | empty |
 | What a full day is here | `settings.standard_hours` | `8` |
-| A person's share of a full day | `users.work_rate` | `1` |
+| A person's share of a full day, date by date | [`employment`](/kasl-server/reference/employment/) | `1` |
 
 ## What the calendar holds
 
@@ -85,21 +85,17 @@ holiday.
 
 ## A person's share of it
 
-```console
-$ curl -X PUT -H "Cookie: kasl_session=..." -H "Content-Type: application/json" \
-    -d '{"work_rate":0.5}' "http://127.0.0.1:8080/api/v1/users/{id}/work-rate"
-```
-
 A share, not a number of hours. Half time is `0.5`, and stays half time when
 the installation moves to a seven-hour day and when a short day takes an hour
 off the date. `0` is allowed for someone on the books who owes no hours; `2` is
 the ceiling, which is a guard against `10` typed for ten hours a day rather
 than a policy about overtime.
 
-Its own route rather than a field on the user patch, and recorded as
-`calendar.work_rate_changed`: it changes what every screen says about that
-person, and an audit entry naming it is easier to find than one saying "user
-updated".
+It is a history with dates, not one figure: a change from March leaves
+February's norm alone, and a person owes nothing while they are not employed -
+before a hire somebody recorded, and from the day they left. See
+[employment](/kasl-server/reference/employment/) for reading and recording it;
+a date the history says nothing about owes a full day.
 
 ## What the norm comes to
 
@@ -107,11 +103,12 @@ updated".
 | --- | --- |
 | a weekend, with no `working_weekend` row | zero |
 | a `holiday` | zero |
+| one the person was not employed on | zero |
 | a `short_day` | `(standard_hours - 1) x work_rate` |
 | any other weekday, or a `working_weekend` | `standard_hours x work_rate` |
 
-The rate multiplies last: half of a seven-hour eve is three and a half hours,
-not a rounded seven halved.
+`work_rate` is the share in force on that date. It multiplies last: half of a
+seven-hour eve is three and a half hours, not a rounded seven halved.
 
 **A day the employee was away owes nothing.** Agents send an optional `kind`
 with each day — `work`, `vacation`, `sick`, `day_off` — and a day that is not
@@ -137,6 +134,11 @@ object beside the days, and each day carries its own `norm_seconds`:
 
 `GET /api/v1/team/days` carries `norm_seconds`, `due_seconds`, `days_away` and
 `work_rate` on every member, and `standard_hours` once for the table.
+
+The `work_rate` beside a norm describes the person, for a screen that says
+"part time": the share owed on the range's last date that has come, or - for
+somebody who has left - the last share they had. The norm itself was computed
+date by date.
 
 **`due_seconds` is the part of the norm that has come due**: every date before
 today, and today itself once its day is closed. For a range that is over it

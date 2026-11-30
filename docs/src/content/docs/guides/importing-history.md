@@ -28,6 +28,11 @@ answer comes from whoever knows, and is echoed back so it is on the record.
 - Re-importing replaces rather than duplicates, so a run that failed partway can
   simply be repeated, and a wrong offset is fixed by importing again with the
   right one.
+- Imported days owe a norm like any others: a full day where the person's
+  [employment](/kasl-server/reference/employment/) says nothing, their share
+  where it does. When it says they were not employed then, the import still
+  writes the days - they are what was worked - and says how many owe nothing,
+  so a hire recorded later than it happened can be put right.
 
 The agent's file is never written to: what the import opens is a read-only copy
 of the database file alone, so nothing appears beside the original either. kasl

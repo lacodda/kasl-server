@@ -80,8 +80,10 @@ async fn an_empty_database_becomes_the_demo_team() {
     let away: i64 = server.scalar("SELECT count(*) FROM workdays WHERE kind <> 'work'").await;
     assert!(away > 0, "the demo has to show what a day off looks like, and seeded none");
 
-    let part_time: i64 = server.scalar("SELECT count(*) FROM users WHERE work_rate <> 1").await;
+    let part_time: i64 = server.scalar("SELECT count(*) FROM employment WHERE work_rate <> 1").await;
     assert_eq!(part_time, 1, "exactly one person is on part time, so the norm has something to divide");
+    assert_eq!(seeded.employment, 1, "the part-timer's share, recorded like an administrator's (ADR 0030)");
+    assert_eq!(server.count("employment").await, 1);
 
     // The seeding is a thing the server did, and the audit log says so.
     let recorded: i64 = server
@@ -817,6 +819,9 @@ async fn the_demo_timesheet_shows_leave_and_every_mark_on_any_day_of_the_week() 
 async fn the_demo_accrues_every_basis_and_every_rule() {
     let Some((server, seeded)) = demo_server().await else { return };
     assert_eq!(seeded.pay_terms, 10, "nine people paid, one raised: {seeded:?}");
+    assert!(seeded.piece_work >= 3, "a rate and entries over it: {seeded:?}");
+    let corrected: i64 = server.scalar("SELECT count(*) FROM piece_work WHERE corrects IS NOT NULL").await;
+    assert_eq!(corrected, 1, "one entry corrected, so the history shows how");
 
     // The employee a visitor signs in as reads their own money: eight weeks
     // of it, a raise in the middle, and overtime past the norm.
@@ -838,6 +843,7 @@ async fn the_demo_accrues_every_basis_and_every_rule() {
     let mut kinds = std::collections::BTreeSet::new();
     let mut rules = std::collections::BTreeSet::new();
     let mut currencies = std::collections::BTreeSet::new();
+    let mut pieces = 0;
     let people: Vec<uuid::Uuid> = sqlx::query_scalar("SELECT id FROM users ORDER BY email").fetch_all(&server.pool).await.unwrap();
     let range = kasl_server::me::Range {
         from: today - Duration::weeks(8),
@@ -855,16 +861,22 @@ async fn the_demo_accrues_every_basis_and_every_rule() {
                 }
             }
         }
+        for piece in value["pieces"].as_array().unwrap() {
+            assert_eq!(piece["status"], "accrued", "{piece}");
+            assert!(piece["task"]["name"].is_string(), "a piece names the task it was done under: {piece}");
+            pieces += 1;
+        }
         for total in value["totals"].as_array().unwrap() {
             currencies.insert((total["currency"].as_str().unwrap().to_string(), total["amount"].as_str().unwrap().to_string()));
         }
     }
-    for status in ["accrued", "open", "salaried", "no_terms"] {
+    for status in ["accrued", "open", "no_terms"] {
         assert!(statuses.contains(status), "no {status} day on the demo: {statuses:?}");
     }
-    for kind in ["hours", "day", "overtime", "overtime_premium"] {
+    for kind in ["hours", "day", "salary", "overtime", "overtime_premium"] {
         assert!(kinds.contains(kind), "no {kind} line on the demo: {kinds:?}");
     }
+    assert!(pieces > 0, "the design lead's piecework is priced on the demo");
     // Not the rest day: nobody on the demo works one, and the rule is held
     // by the tests of the arithmetic.
     for rule in ["daily", "weekly"] {

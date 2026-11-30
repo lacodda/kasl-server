@@ -27,8 +27,13 @@ $ curl -X DELETE http://127.0.0.1:8080/api/v1/agents/b749b090-... -H "Cookie: ka
 | `PUT /users/{id}/department` | admin |
 | `POST /users`, `PATCH /users/{id}` | admin |
 | `POST /users/{id}/agents`, `DELETE /agents/{id}` | admin |
+| `GET /users/{id}/employment` | admin (everyone), manager (their departments) |
+| `POST /users/{id}/employment` | admin |
+| `GET /me/employment` | anyone signed in, for their own share of a full day |
 | `GET`/`POST /users/{id}/pay-terms` | admin |
 | `GET /me/pay-terms` | anyone signed in, for their own terms |
+| `GET`/`POST /users/{id}/piece-rates`, `GET`/`POST /users/{id}/piece-work` | admin |
+| `GET /me/piece-rates`, `GET /me/piece-work` | anyone signed in, for their own piecework |
 | `GET /users/{id}/accruals` | admin |
 | `GET /me/accruals` | anyone signed in, for what their own hours earned |
 | `POST /auth/password` | anyone signed in, for their own password |
@@ -68,6 +73,11 @@ would not be handed over the same way a password is.
 Some things follow from a change rather than being asked for separately:
 
 - Deactivating someone, or resetting their password, deletes their sessions.
+- Deactivating someone records that they left today, so their norm stops on
+  the day they went; reactivating them records their return at the share they
+  had. When the real leaving date was another day, record it in their
+  [employment](/kasl-server/reference/employment/) first - the switch then
+  leaves it as it is.
 - Changing your own password ends every *other* session and keeps the one you
   are using.
 - The last administrator cannot be demoted or deactivated — the only way back
@@ -87,4 +97,13 @@ $ curl -X POST http://127.0.0.1:8080/api/v1/users/9b5c1fd8-.../pay-terms -H "Coo
 ```
 
 The person reads their own terms; a department's manager does not read anyone's.
-See [pay terms](/kasl-server/reference/pay-terms/).
+See [pay terms](/kasl-server/reference/pay-terms/), and [piecework](/kasl-server/reference/piecework/)
+for a fee per unit of work on top of the basis.
+
+**How much of a full day someone owes** is their
+[employment](/kasl-server/reference/employment/), a history too: half time from
+a date leaves the weeks before it as they were.
+
+```console
+$ curl -X POST http://127.0.0.1:8080/api/v1/users/9b5c1fd8-.../employment -H "Cookie: kasl_session=..."     -H "Content-Type: application/json"     -d '{"effective_from":"2026-12-01","work_rate":0.5,"note":"moved to half time"}'
+```

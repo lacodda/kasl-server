@@ -43,7 +43,6 @@ pub mod action {
     pub const PRIVACY_LEVEL_CHANGED: &str = "privacy.level_changed";
     pub const CALENDAR_YEAR_REPLACED: &str = "calendar.year_replaced";
     pub const STANDARD_HOURS_CHANGED: &str = "calendar.standard_hours_changed";
-    pub const WORK_RATE_CHANGED: &str = "calendar.work_rate_changed";
     pub const ALERT_ACKNOWLEDGED: &str = "alert.acknowledged";
     pub const ALERT_THRESHOLDS_CHANGED: &str = "alert.thresholds_changed";
     pub const NOTE_ADDED: &str = "note.added";
@@ -69,6 +68,21 @@ pub mod action {
     /// Names the range, never an amount, for the reason the terms' entries
     /// name no rate (ADR 0028).
     pub const ACCRUALS_VIEWED: &str = "accruals.viewed";
+    /// A version of somebody's employment: a share of a full day from a
+    /// date, or their leaving (ADR 0030). Replaces
+    /// `calendar.work_rate_changed`, which entries written before 0.34 still
+    /// carry.
+    pub const EMPLOYMENT_RECORDED: &str = "employment.recorded";
+    /// A version of what a unit of somebody's piecework pays. Names the unit,
+    /// its start and currency - never the rate (ADR 0031).
+    pub const PIECE_RATE_RECORDED: &str = "piece_rate.recorded";
+    /// Somebody else's piece rates read, as their pay terms are recorded.
+    pub const PIECE_RATES_VIEWED: &str = "piece_rates.viewed";
+    /// Units of somebody's piecework entered, or an entry corrected. Names the
+    /// entry, its date and unit, and what it corrects (ADR 0031).
+    pub const PIECE_WORK_RECORDED: &str = "piece_work.recorded";
+    /// Somebody else's piecework read over a range.
+    pub const PIECE_WORK_VIEWED: &str = "piece_work.viewed";
     pub const DEMO_SEEDED: &str = "demo.seeded";
 }
 

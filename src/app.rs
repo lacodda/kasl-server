@@ -13,8 +13,8 @@ use sqlx::PgPool;
 use tower_http::trace::TraceLayer;
 
 use crate::{
-    admin, alerts, audit, auth, bi, calendar, config::Config, demo, department, export, heartbeat, heatmap, ingest, login, me, metrics, notes, notifications,
-    pay, privacy, read_token, reports, signals, team, timesheet, web, webhooks,
+    admin, alerts, audit, auth, bi, calendar, config::Config, demo, department, employment, export, heartbeat, heatmap, ingest, login, me, metrics, notes,
+    notifications, pay, privacy, read_token, reports, signals, team, timesheet, web, webhooks,
 };
 
 #[derive(Clone)]
@@ -73,9 +73,16 @@ pub fn router_with(pool: PgPool, config: &Config, recorder: Arc<metrics::Recorde
         // How the person is paid, every version of it, with the notes the
         // administrator wrote. Theirs to read whoever else may (ADR 0027).
         .route("/me/pay-terms", get(pay::terms::mine))
+        // The person's own employment: the share of a full day their norm is
+        // made of, and from when (ADR 0030).
+        .route("/me/employment", get(employment::mine))
         // What the person's hours earned under those terms, date by date
         // (ADR 0028). Derived on every read, like the norm.
         .route("/me/accruals", get(pay::accrual::mine))
+        // What a unit of the person's piecework pays, and the units entered
+        // for them (ADR 0031).
+        .route("/me/piece-rates", get(pay::piece::my_rates))
+        .route("/me/piece-work", get(pay::piece::my_work))
         // Other people's data, for whoever is entitled to it. Separate routes
         // from `/me` on purpose: here a permission is checked, and a route that
         // sometimes checks one is a route where forgetting is invisible.
@@ -164,15 +171,22 @@ pub fn router_with(pool: PgPool, config: &Config, recorder: Arc<metrics::Recorde
         // (ADR 0017).
         .route("/calendar", get(calendar::year).put(calendar::put_year))
         .route("/calendar/standard-hours", put(calendar::put_standard_hours))
-        // A person's share of a full day. Its own route rather than a field on
-        // the user patch: it changes what every screen says about them, and an
-        // audit entry naming it is easier to find than "user updated".
-        .route("/users/{id}/work-rate", put(calendar::put_work_rate))
+        // A person's employment: the share of a full day they owe from a date,
+        // and their leaving - a history, appended to and never rewritten
+        // (ADR 0030). Read by whoever sees the person's days, written by an
+        // administrator.
+        .route("/users/{id}/employment", get(employment::of_user).post(employment::record))
         // How a person is paid: a history of versions, appended to and never
         // rewritten. Administrators only until the finance privilege exists -
         // a department's manager sees the days, not the money (ADR 0027).
         .route("/users/{id}/pay-terms", get(pay::terms::of_user).post(pay::terms::record))
         .route("/users/{id}/accruals", get(pay::accrual::of_user))
+        // Piecework, a layer over the basis: what each kind of unit pays,
+        // version by version, and the units done - entered by an
+        // administrator, corrected by a later entry, never rewritten
+        // (ADR 0031).
+        .route("/users/{id}/piece-rates", get(pay::piece::rates_of_user).post(pay::piece::record_rate))
+        .route("/users/{id}/piece-work", get(pay::piece::work_of_user).post(pay::piece::record_entry))
         // The record of who did what. Administrators only, and no way to
         // delete from it (ADR 0010).
         .route("/audit", get(audit::list))

@@ -81,7 +81,16 @@ So are [pay terms](/kasl-server/reference/pay-terms/): an administrator types
 them in, the agent sends nothing of them, and the level does not govern them.
 The line naming them says who reads them, because it is not the same people as
 for the days - you and the administrators, and not the manager of your
-department, who sees your hours but not your pay.
+department, who sees your hours but not your pay. [Piecework](/kasl-server/reference/piecework/)
+is the same: the units an administrator entered for you and what each kind
+pays, read by you and the administrators. An entry names the kasl task the
+work was done under by its number only, and the name is read from the task -
+so under `coarse`, where tasks are not stored, no name is either.
+
+Your [employment](/kasl-server/reference/employment/) - the share of a full day
+you owe from which date, and the day you left - is typed in by an
+administrator too, outside the levels. It is what your norm is made of, so the
+manager who sees your days reads it as well.
 
 Under `coarse` a day still records how much of it was paused, as a count and a
 total. Without that the day would claim uninterrupted work, which is a more

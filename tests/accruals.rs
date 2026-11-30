@@ -145,7 +145,7 @@ async fn a_long_week_accrues_its_overtime_and_a_date_alone_earns_the_same() {
     assert_eq!(days[4]["terms"]["currency"], "USD");
     assert_eq!(
         week["totals"],
-        json!([{ "currency": "USD", "amount": "950.00", "worked_seconds": 45 * 3600, "overtime_seconds": 5 * 3600 }])
+        json!([{ "currency": "USD", "amount": "950.00", "piece_amount": "0.00", "worked_seconds": 45 * 3600, "overtime_seconds": 5 * 3600 }])
     );
 
     // Friday alone: the handler reads Friday's whole week, so the weekly
@@ -276,13 +276,20 @@ async fn what_is_not_accrued_is_said() {
     let cookie = employee_cookie(&server).await;
     let week = accruals(&server, &cookie, "2026-10-05", "2026-10-11").await;
     let statuses: Vec<&str> = week["days"].as_array().unwrap().iter().map(|day| day["status"].as_str().unwrap()).collect();
-    assert_eq!(statuses, ["no_terms", "no_terms", "accrued", "accrued", "salaried"], "{week}");
+    assert_eq!(statuses, ["no_terms", "no_terms", "accrued", "accrued", "accrued"], "{week}");
     assert_eq!(week["days"][0]["amount"], Value::Null, "no terms is not a rate of zero");
     assert_eq!(
         week["not_accrued"],
-        json!({ "no_terms_seconds": 2 * 8 * 3600, "salaried_seconds": 8 * 3600, "open_days": 0 })
+        json!({ "no_terms_seconds": 2 * 8 * 3600, "open_days": 0, "no_rate_pieces": 0 })
     );
-    assert_eq!(week["totals"][0]["amount"], "160.00");
+    // Friday under the salary: eight of October's 176 hours of norm, the
+    // line saying both - 4000 x 8/176, rounded once.
+    let friday = &week["days"][4];
+    assert_eq!(friday["lines"][0]["kind"], "salary", "{friday}");
+    assert_eq!(friday["lines"][0]["seconds"], 8 * 3600);
+    assert_eq!(friday["lines"][0]["of_seconds"], 176 * 3600);
+    assert_eq!(friday["amount"], "181.82");
+    assert_eq!(week["totals"][0]["amount"], "341.82", "two hourly days and a salaried one");
 
     server.close().await;
 }

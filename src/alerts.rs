@@ -68,6 +68,7 @@ use crate::{
     app::AppState,
     audit,
     calendar::{Calendar, WorkdayKind},
+    employment::Employment,
     error::ApiError,
     login::CurrentUser,
     metrics::{Recorder, Task},
@@ -200,7 +201,8 @@ pub struct Observation {
     /// allows a person one day per date, and a second open day would be a much
     /// louder problem than this rule.
     pub open_day: Option<(NaiveDate, DateTime<Utc>)>,
-    /// This person's share of a full day.
+    /// This person's share of a full day on the date of
+    /// `longest_finished_day` (ADR 0030).
     pub work_rate: Decimal,
 }
 
@@ -549,7 +551,6 @@ async fn announce(
 async fn observe(pool: &PgPool, from: NaiveDate, to: NaiveDate) -> Result<Vec<Observation>, ApiError> {
     let rows: Vec<ObservationRow> = sqlx::query_as(
         "SELECT u.id AS user_id,
-                u.work_rate,
                 (SELECT max(greatest(a.last_seen_at, a.heartbeat_received_at))
                  FROM agents a WHERE a.user_id = u.id AND a.revoked_at IS NULL) AS last_seen_at,
                 EXISTS (SELECT 1 FROM agents a WHERE a.user_id = u.id AND a.revoked_at IS NULL) AS has_live_agent,
@@ -595,14 +596,27 @@ async fn observe(pool: &PgPool, from: NaiveDate, to: NaiveDate) -> Result<Vec<Ob
     .fetch_all(pool)
     .await?;
 
-    Ok(rows.into_iter().map(Observation::from).collect())
+    // The share each person owed on the day the overwork rule reads, from
+    // their employment (ADR 0030): one query for everybody, not one per row.
+    let ids: Vec<Uuid> = rows.iter().map(|row| row.user_id).collect();
+    let histories = Employment::load_many(pool, &ids).await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            let mut observation = Observation::from(row);
+            if let Some((date, _, _)) = observation.longest_finished_day {
+                let history = histories.get(&observation.user_id).cloned().unwrap_or_default();
+                observation.work_rate = history.share_on(date);
+            }
+            observation
+        })
+        .collect())
 }
 
 /// One person as the sweep's query returns them.
 #[derive(Debug, sqlx::FromRow)]
 struct ObservationRow {
     user_id: Uuid,
-    work_rate: Decimal,
     last_seen_at: Option<DateTime<Utc>>,
     has_live_agent: bool,
     longest_date: Option<NaiveDate>,
@@ -625,7 +639,8 @@ impl From<ObservationRow> for Observation {
                 _ => None,
             },
             open_day: row.open_date.zip(row.open_started_at),
-            work_rate: row.work_rate,
+            // Read from the employment once the rows are in hand.
+            work_rate: Decimal::ZERO,
         }
     }
 }

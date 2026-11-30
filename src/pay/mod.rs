@@ -9,8 +9,10 @@
 //! Three inputs make the money. Two existed before this module: the hours
 //! worked on each date (`workday_figures`, ADR 0023) and the norm each date
 //! owed (ADR 0017). The third is how each person is paid, kept here as a
-//! history of versions (ADR 0027).
+//! history of versions (ADR 0027) - a basis, and piecework as a layer over it
+//! (ADR 0031).
 
 pub mod accrual;
 pub mod overtime;
+pub mod piece;
 pub mod terms;

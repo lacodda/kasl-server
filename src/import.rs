@@ -18,7 +18,7 @@ use rusqlite::Connection;
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::calendar::WorkdayKind;
+use crate::{calendar::WorkdayKind, employment::Employment};
 
 /// The format kasl's `datetime()` writes: no offset, no fractional seconds.
 const AGENT_TIME_FORMAT: &str = "%Y-%m-%d %H:%M:%S";
@@ -484,6 +484,20 @@ pub async fn resolve_user(pool: &PgPool, email: &str) -> Result<Uuid> {
         .await?;
 
     user.with_context(|| format!("no user with the email {email}; create the account before importing into it"))
+}
+
+/// How many of `days` fall on dates the person was not employed.
+///
+/// A norm is owed only while somebody is employed (ADR 0030), and history from
+/// before an account existed usually predates the hire the account was given.
+/// The import writes the days either way - they are what was worked - and
+/// says how many owe nothing, because the hire date is the operator's to
+/// know and to record.
+pub async fn outside_employment(pool: &PgPool, user_id: Uuid, days: &[AgentDay]) -> Result<usize> {
+    let employment = Employment::load(pool, user_id)
+        .await
+        .map_err(|error| anyhow::anyhow!("failed to read the employment: {error}"))?;
+    Ok(days.iter().filter(|day| !employment.employed_on(day.date)).count())
 }
 
 #[cfg(test)]

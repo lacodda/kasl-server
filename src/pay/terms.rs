@@ -28,7 +28,14 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use super::overtime::{Overtime, OvertimeWire};
-use crate::{app::AppState, audit, calendar::Norm, error::ApiError, login::CurrentUser};
+use crate::{
+    app::AppState,
+    audit,
+    calendar::Norm,
+    error::ApiError,
+    history::{self, Standing, Versioned},
+    login::CurrentUser,
+};
 
 /// What a rate is a rate of. Mirrors the `pay_basis` enum.
 ///
@@ -79,55 +86,22 @@ pub struct Version {
     pub overtime: Overtime,
 }
 
-/// The version that applies to `date`, if any does.
+impl Versioned for Version {
+    fn id(&self) -> i64 {
+        self.id
+    }
+    fn effective_from(&self) -> NaiveDate {
+        self.effective_from
+    }
+}
+
+/// The version that applies to `date`, if any does: [`history::in_force`].
 ///
-/// Of the versions starting on or before the date, the one with the latest
-/// start; of two with the same start, the one recorded later. Before the first
-/// version there are no terms, and that is answered as `None` - never as a
-/// zero rate, which would read as a person paid nothing rather than a person
-/// whose terms were never entered.
+/// Before the first version there are no terms, and that is answered as
+/// `None` - never as a zero rate, which would read as a person paid nothing
+/// rather than a person whose terms were never entered.
 pub fn in_force(versions: &[Version], date: NaiveDate) -> Option<&Version> {
-    versions
-        .iter()
-        .filter(|version| version.effective_from <= date)
-        .max_by_key(|version| (version.effective_from, version.id))
-}
-
-/// Where a version stands on a given day.
-///
-/// Worked out here rather than on a screen: which version is current is
-/// [`in_force`], and a client deriving it again would be a second copy of the
-/// one rule every accrual depends on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Standing {
-    /// Applies today.
-    Current,
-    /// Starts after today.
-    Upcoming,
-    /// Applied, until a version with a later start took over.
-    Ended,
-    /// Never applies: a version recorded later with the same start corrected
-    /// it. Kept, because a correction that erased what it corrected would also
-    /// erase the reason a month once came to a different figure.
-    Superseded,
-}
-
-/// The state of `version` among `versions` on `today`.
-pub fn state_of(version: &Version, versions: &[Version], today: NaiveDate) -> Standing {
-    let corrected = versions
-        .iter()
-        .any(|other| other.effective_from == version.effective_from && other.id > version.id);
-    if corrected {
-        return Standing::Superseded;
-    }
-    if version.effective_from > today {
-        return Standing::Upcoming;
-    }
-    match in_force(versions, today) {
-        Some(current) if current.id == version.id => Standing::Current,
-        _ => Standing::Ended,
-    }
+    history::in_force(versions, date)
 }
 
 /// A rate as the API writes it: exact, as a string, with the currency's minor
@@ -184,8 +158,9 @@ pub fn parse_currency(text: &str) -> Result<Currency, ApiError> {
     Ok(currency)
 }
 
-/// A note as stored: trimmed, and absent rather than blank.
-fn clean_note(note: Option<String>) -> Result<Option<String>, ApiError> {
+/// A note as stored: trimmed, and absent rather than blank. Shared by every
+/// history that carries one - terms, employment, piecework.
+pub(crate) fn clean_note(note: Option<String>) -> Result<Option<String>, ApiError> {
     let Some(note) = note else { return Ok(None) };
     let note = note.trim();
     if note.is_empty() {
@@ -354,7 +329,7 @@ pub async fn history(pool: &PgPool, user_id: Uuid) -> Result<History, ApiError> 
                 currency: version.currency.clone(),
                 note: version.note.clone(),
                 overtime: version.overtime.to_wire(),
-                state: state_of(version, &versions, today),
+                state: history::standing(version, &versions, today),
                 recorded_at: version.recorded_at,
                 recorded_by: Recorder {
                     id: version.recorded_by,
@@ -537,7 +512,7 @@ mod tests {
             version(4, "2026-12-01", 30),
         ];
         let today = date("2026-10-31");
-        let states: Vec<Standing> = versions.iter().map(|version| state_of(version, &versions, today)).collect();
+        let states: Vec<Standing> = versions.iter().map(|version| history::standing(version, &versions, today)).collect();
         assert_eq!(states, [Standing::Ended, Standing::Superseded, Standing::Current, Standing::Upcoming]);
     }
 
@@ -545,16 +520,16 @@ mod tests {
     fn a_corrected_version_is_superseded_even_before_it_starts() {
         let versions = [version(1, "2027-01-01", 30), version(2, "2027-01-01", 31)];
         let today = date("2026-10-31");
-        assert_eq!(state_of(&versions[0], &versions, today), Standing::Superseded);
-        assert_eq!(state_of(&versions[1], &versions, today), Standing::Upcoming);
+        assert_eq!(history::standing(&versions[0], &versions, today), Standing::Superseded);
+        assert_eq!(history::standing(&versions[1], &versions, today), Standing::Upcoming);
     }
 
     #[test]
     fn a_version_starting_today_is_current() {
         let versions = [version(1, "2026-01-01", 20), version(2, "2026-10-31", 25)];
         let today = date("2026-10-31");
-        assert_eq!(state_of(&versions[1], &versions, today), Standing::Current);
-        assert_eq!(state_of(&versions[0], &versions, today), Standing::Ended);
+        assert_eq!(history::standing(&versions[1], &versions, today), Standing::Current);
+        assert_eq!(history::standing(&versions[0], &versions, today), Standing::Ended);
     }
 
     #[test]
@@ -613,9 +588,5 @@ mod tests {
         assert_eq!(serde_json::to_value(Basis::Monthly).unwrap(), "monthly");
         assert_eq!(serde_json::to_value(Basis::Hourly).unwrap(), "hourly");
         assert_eq!(serde_json::to_value(Basis::Daily).unwrap(), "daily");
-        assert_eq!(serde_json::to_value(Standing::Current).unwrap(), "current");
-        assert_eq!(serde_json::to_value(Standing::Upcoming).unwrap(), "upcoming");
-        assert_eq!(serde_json::to_value(Standing::Ended).unwrap(), "ended");
-        assert_eq!(serde_json::to_value(Standing::Superseded).unwrap(), "superseded");
     }
 }

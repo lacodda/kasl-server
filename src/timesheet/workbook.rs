@@ -413,6 +413,7 @@ mod tests {
                     last_seen_at: None,
                     agents: 0,
                     work_rate: Decimal::ONE,
+                    employment: crate::employment::Employment::constant(Decimal::ONE),
                     norm_seconds: 28_800,
                     due_seconds: 28_800,
                     days_away: 1,
