@@ -2,6 +2,21 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.35.0] - 2026-12-04
+
+### Bug Fixes
+- Group the pay period lock key's digits evenly
+- Fetch My day as its own file, asked for at once
+
+### Build
+- Move off the yanked pin-project-lite 0.2.18
+
+### Dependencies
+- Take the week's updates, hold typescript at 6
+
+### Features
+- Record bonuses and deductions and close pay periods
+
 ## [0.34.0] - 2026-11-30
 
 ### Bug Fixes
