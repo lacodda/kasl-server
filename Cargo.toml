@@ -48,7 +48,7 @@ anyhow = "1.0.105"
 argon2 = "0.6.0"
 axum = "0.8.9"
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "serde"] }
-clap = { version = "4.6.9", features = ["derive"] }
+clap = { version = "4.6.10", features = ["derive"] }
 # The ISO 4217 list a rate's currency is checked against, with each currency's
 # minor unit - how a rate is written back, and how accruals will round. A list
 # copied into this crate would rot: the standard retires and adds codes every
@@ -80,11 +80,11 @@ rust_decimal = { version = "1.43.0", features = ["serde-float", "serde-with-str"
 # shared-strings table, styles and a date system of its own; this writes all of
 # it and nothing else, and has no default features. `chrono` lets a date go in
 # as the date it is rather than as a serial number computed here.
-rust_xlsxwriter = { version = "0.104.0", features = ["chrono"] }
-rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
+rust_xlsxwriter = { version = "0.105.0", features = ["chrono"] }
+rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
-sha2 = "0.11.1"
+sha2 = "0.11.3"
 # Default features drag in the "any" driver, which pulls sqlx-sqlite and
 # sqlx-mysql (and their native libsqlite3-sys) even though this server only
 # ever talks to Postgres - and that sqlite pull collides with rusqlite's own
@@ -134,7 +134,7 @@ uuid = { version = "1.29.3", features = ["v4"] }
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 # The export tests open the workbook the server wrote. The features the
 # workbook writer already builds it with, so nothing new is compiled.
-zip = { version = "9.8.2", default-features = false, features = ["deflate"] }
+zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 # The brand gate decodes the icon's images and reads their pixels: the defect
 # it guards against - every entry cut from one master - leaves a container
 # that is perfectly well-formed. PNG is the only format read.
