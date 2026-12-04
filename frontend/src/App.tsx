@@ -6,24 +6,30 @@ import { api } from '@/lib/api'
 import { InboxProvider, useInbox } from '@/lib/inbox'
 import { RETRY_MS, useSession } from '@/lib/session'
 import { Login } from '@/pages/Login'
-import { MyDay } from '@/pages/MyDay'
 import { Button } from '@/components/ui/button'
 import { ScreenBoundary } from '@/components/ScreenBoundary'
 import { destinations, type Destination } from '@/lib/navigation'
 
 /*
- * Every screen but the two a visit opens on is fetched when it is first
- * opened.
+ * Every screen but the login is a file of its own.
  *
- * The login and "My day" are where everybody lands, so they come with the
- * page and paint without a second round trip. The rest - the manager's team
- * and month above all - are their own files: an employee never downloads the
- * code of screens the server would answer 403 to, and the page a phone opens
- * stays under the size a build warns about. A screen that cannot be fetched -
- * a dropped connection, or a server upgraded since the page was opened, whose
- * new build no longer has the old file - is caught by `ScreenBoundary`, never
- * left as a blank page.
+ * The login comes with the page. "My day" is where everybody lands, so its
+ * file is asked for as soon as the page runs - alongside the session request
+ * it could not paint before anyway, so landing on it costs no extra round
+ * trip - and the page itself stays the shell and the login. The rest - the
+ * manager's team and month above all - are fetched when first opened: an
+ * employee never downloads the code of screens the server would answer 403
+ * to, and no script file grows past the size a build refuses. The bundler
+ * merges what the entry imports into the entry (rolldown 1.3), so a screen
+ * imported here eagerly would count whole against that ceiling. A screen that
+ * cannot be fetched - a dropped connection, or a server upgraded since the
+ * page was opened, whose new build no longer has the old file - is caught by
+ * `ScreenBoundary`, never left as a blank page.
  */
+const loadMyDay = () => import('@/pages/MyDay')
+// Asked for at once; a failure here is the screen's to report when it is shown.
+loadMyDay().catch(() => undefined)
+const MyDay = lazy(() => loadMyDay().then((module) => ({ default: module.MyDay })))
 const Calendar = lazy(() => import('@/pages/Calendar').then((module) => ({ default: module.Calendar })))
 const Dashboard = lazy(() => import('@/pages/Dashboard').then((module) => ({ default: module.Dashboard })))
 const PersonWeek = lazy(() => import('@/pages/Dashboard').then((module) => ({ default: module.PersonWeek })))
