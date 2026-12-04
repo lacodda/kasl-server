@@ -385,7 +385,8 @@ pub async fn mine(State(state): State<AppState>, user: CurrentUser) -> Result<im
 ///
 /// Answers `201` with the person's whole history, because recording one
 /// version can change the state of another: the version it corrects becomes
-/// `superseded`, and the one it follows `ended`.
+/// `superseded`, and the one it follows `ended`. A version may not start in a
+/// closed pay period.
 pub async fn record(
     State(state): State<AppState>,
     user: CurrentUser,
@@ -396,7 +397,12 @@ pub async fn record(
     let version = input.check()?;
     let email = email_of(&state.pool, target).await?;
 
-    let id = write(&state.pool, target, &version, user.user_id).await?;
+    // A version starting in a closed pay period would reach into money
+    // already frozen (ADR 0032).
+    let mut tx = state.pool.begin().await?;
+    super::period::require_open(&mut tx, &[version.effective_from], "a version of the terms starting").await?;
+    let id = write(&mut *tx, target, &version, user.user_id).await?;
+    tx.commit().await?;
 
     let history = history(&state.pool, target).await?;
     // The version this one corrects, if it starts on a date that already had

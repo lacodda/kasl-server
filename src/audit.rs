@@ -83,6 +83,22 @@ pub mod action {
     pub const PIECE_WORK_RECORDED: &str = "piece_work.recorded";
     /// Somebody else's piecework read over a range.
     pub const PIECE_WORK_VIEWED: &str = "piece_work.viewed";
+    /// A bonus or a deduction recorded for somebody, or one corrected. Names
+    /// the entry, its date, kind and currency, and what it corrects - never
+    /// the amount (ADR 0032).
+    pub const ADJUSTMENT_RECORDED: &str = "adjustment.recorded";
+    /// Somebody else's bonuses and deductions read over a range.
+    pub const ADJUSTMENTS_VIEWED: &str = "adjustments.viewed";
+    /// The pay schedule set or changed: the kind of period and its first
+    /// date, with what they were before.
+    pub const PAY_SCHEDULE_CHANGED: &str = "pay_schedule.changed";
+    /// A pay period closed. Names the close, its dates and how many people's
+    /// figures it froze - no amount.
+    pub const PAY_PERIOD_CLOSED: &str = "pay_period.closed";
+    /// The last closed pay period reopened, with the reason given.
+    pub const PAY_PERIOD_REOPENED: &str = "pay_period.reopened";
+    /// A close read whole: everybody's money in the period, frozen and now.
+    pub const PAY_PERIOD_VIEWED: &str = "pay_period.viewed";
     pub const DEMO_SEEDED: &str = "demo.seeded";
 }
 

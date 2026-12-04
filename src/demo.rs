@@ -42,7 +42,10 @@ use crate::{
     model::UserRole,
     notes,
     pay::{
+        accrual::first_of_month,
+        adjustment,
         overtime::{LadderWire, OvertimeWire, StepWire},
+        period::{self, Kind as PeriodKind},
         piece,
         terms::{self, Basis, NewVersion},
     },
@@ -403,6 +406,10 @@ pub struct Seeded {
     /// Rows of piecework: the rate of a unit, and the entries over it, one
     /// corrected (ADR 0031).
     pub piece_work: usize,
+    /// Bonuses and deductions, one corrected (ADR 0032).
+    pub adjustments: usize,
+    /// Pay periods closed: every one that has ended but the last (ADR 0032).
+    pub closed_periods: usize,
 }
 
 /// One version of somebody's terms in the demo.
@@ -877,6 +884,29 @@ pub async fn seed(pool: &PgPool, now: DateTime<Utc>) -> Result<Seeded> {
     let rated_from = seed_monday - Duration::weeks(WEEKS + 1);
     seeded.piece_work += seed_piecework(pool, member(PIECEWORKER), administrator, rated_from).await?;
 
+    // Pay periods over the history, and money by hand in them; then every
+    // period that has ended is closed but the last, so a visitor finds
+    // figures frozen, a period ready to close and the one under way.
+    let books = PayBooks::of(seed_monday - Duration::weeks(WEEKS), today);
+    sqlx::query("UPDATE settings SET pay_period = $1, pay_periods_from = $2 WHERE singleton")
+        .bind(books.kind)
+        .bind(books.from)
+        .execute(pool)
+        .await?;
+    seeded.adjustments += seed_adjustments(pool, &member, administrator, &books).await?;
+    while let Some(next) = period::next_to_close(pool)
+        .await
+        .map_err(|error| anyhow::anyhow!("the demo's pay periods: {error}"))?
+    {
+        if next.ends_on > books.closed_through {
+            break;
+        }
+        period::close_next(pool, administrator, next, today)
+            .await
+            .map_err(|error| anyhow::anyhow!("closing the demo's pay period from {}: {error}", next.starts_on))?;
+        seeded.closed_periods += 1;
+    }
+
     // After the days, which a report has to find: through `reports::submit`
     // and the answers a manager gives, so the demo carries the rows - and the
     // notices - a real installation would.
@@ -904,11 +934,86 @@ pub async fn seed(pool: &PgPool, now: DateTime<Utc>) -> Result<Seeded> {
             "pay_terms": seeded.pay_terms,
             "employment": seeded.employment,
             "piece_work": seeded.piece_work,
+            "adjustments": seeded.adjustments,
+            "closed_periods": seeded.closed_periods,
         }))
         .record(pool)
         .await;
 
     Ok(seeded)
+}
+
+/// How the demo cuts its dates into pay periods, and how far it closes them.
+struct PayBooks {
+    kind: PeriodKind,
+    /// The first of the month the history starts in.
+    from: chrono::NaiveDate,
+    /// The end of the last period closed: the one before the last that has
+    /// ended.
+    closed_through: chrono::NaiveDate,
+    /// A date in the last closed period, and one in the period that has ended
+    /// and is left open.
+    in_closed: chrono::NaiveDate,
+    in_open: chrono::NaiveDate,
+}
+
+impl PayBooks {
+    /// Half a month: twice a month is how much of the world pays, and over
+    /// eight weeks it gives the most periods to look at - a month's salary
+    /// cut in two, closed halves and an open one.
+    fn of(history_starts: chrono::NaiveDate, today: chrono::NaiveDate) -> Self {
+        let kind = PeriodKind::HalfMonth;
+        let from = first_of_month(history_starts);
+        let current = period::containing(kind, from, today);
+        let ended = period::containing(kind, from, current.starts_on - Duration::days(1));
+        let closed_through = ended.starts_on - Duration::days(1);
+        let last_closed = period::containing(kind, from, closed_through);
+        Self {
+            kind,
+            from,
+            closed_through,
+            in_closed: last_closed.starts_on + Duration::days(2),
+            in_open: ended.starts_on + Duration::days(1),
+        }
+    }
+}
+
+/// Who gets a bonus on the demo: the employee a visitor signs in as.
+const BONUS_TO: &str = "tomas.verhoeven";
+
+/// Writes the demo's bonuses and deductions, through the insert an
+/// administrator's own goes through: a bonus in the last closed period, typed
+/// wrong and corrected, so its figures carry it frozen and its history shows
+/// the correction; and a deduction in the period left open.
+async fn seed_adjustments(pool: &PgPool, member: &impl Fn(&str) -> Uuid, administrator: Uuid, books: &PayBooks) -> Result<usize> {
+    let mut tx = pool.begin().await?;
+    let typo = adjustment::CheckedEntry {
+        date: books.in_closed,
+        kind: adjustment::Kind::Bonus,
+        amount: Decimal::from(25),
+        currency: iso_currency::Currency::USD,
+        note: "Release bonus".to_string(),
+        corrects: None,
+    };
+    let id = adjustment::write(&mut *tx, member(BONUS_TO), &typo, administrator).await?;
+    let corrected = adjustment::CheckedEntry {
+        amount: Decimal::from(250),
+        note: "Release bonus: two hundred and fifty, not twenty-five".to_string(),
+        corrects: Some(id),
+        ..typo
+    };
+    adjustment::write(&mut *tx, member(BONUS_TO), &corrected, administrator).await?;
+    let advance = adjustment::CheckedEntry {
+        date: books.in_open,
+        kind: adjustment::Kind::Deduction,
+        amount: Decimal::from(400),
+        currency: iso_currency::Currency::EUR,
+        note: "Advance paid at the start of the period".to_string(),
+        corrects: None,
+    };
+    adjustment::write(&mut *tx, member(PIECEWORKER), &advance, administrator).await?;
+    tx.commit().await?;
+    Ok(3)
 }
 
 /// Whose pay has a layer of piecework over a salary: the design lead, paid a
@@ -1227,6 +1332,7 @@ pub async fn reseed(pool: &PgPool, now: DateTime<Utc>) -> Result<Seeded> {
     // agents, workdays, pauses, tasks, alerts, notes and notices; the rest are
     // named because nothing points at them from `users`.
     let mut tx = pool.begin().await?;
+    // Closes go with the administrator who made them, through the cascade.
     sqlx::query("DELETE FROM users").execute(&mut *tx).await?;
     sqlx::query("DELETE FROM departments").execute(&mut *tx).await?;
     sqlx::query("DELETE FROM calendar_days").execute(&mut *tx).await?;
@@ -1235,7 +1341,9 @@ pub async fn reseed(pool: &PgPool, now: DateTime<Utc>) -> Result<Seeded> {
     // The mark comes off last inside the transaction, because `seed` refuses a
     // database that still carries it. Either both happen or neither does: a
     // process that dies here leaves a demo that is still a demo.
-    sqlx::query("UPDATE settings SET demo = false WHERE singleton").execute(&mut *tx).await?;
+    sqlx::query("UPDATE settings SET demo = false, pay_period = NULL, pay_periods_from = NULL WHERE singleton")
+        .execute(&mut *tx)
+        .await?;
     tx.commit().await?;
 
     seed(pool, now).await

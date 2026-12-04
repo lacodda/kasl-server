@@ -376,6 +376,21 @@ fn stored_at(level: PrivacyLevel) -> Vec<Stored> {
         detail: PIECEWORK,
     });
 
+    // The other layer of the pay, read like the pay. The reason is part of
+    // the entry and the person reads it too (ADR 0032).
+    stored.push(Stored {
+        what: "bonuses and deductions",
+        detail: ADJUSTMENTS,
+    });
+
+    // What a closed pay period froze is a copy of the money kept on purpose,
+    // so a manifest that said the money is only ever worked out would be
+    // wrong the day the first period closes (ADR 0032).
+    stored.push(Stored {
+        what: "closed pay periods",
+        detail: CLOSED_PERIODS,
+    });
+
     stored
 }
 
@@ -383,11 +398,17 @@ fn stored_at(level: PrivacyLevel) -> Vec<Stored> {
 const EMPLOYMENT: &str = "when you were taken on, the share of a full day you owe from which date, and the day you left if you have, with every earlier version kept and any note on it; your norm on every date is worked out from it; readable by you, by administrators and by the manager of your department";
 
 /// Piecework, as the manifest names it.
-const PIECEWORK: &str = "the units of work an administrator entered for you - how many, of what kind, on which date, and the number of the kasl task they were done under - with every correction kept, and what each kind of unit pays from which date; what they earned is worked out from these whenever it is read, not stored; readable by you and by administrators, not by the manager of your department";
+const PIECEWORK: &str = "the units of work an administrator entered for you - how many, of what kind, on which date, and the number of the kasl task they were done under - with every correction kept, and what each kind of unit pays from which date; what they earned is worked out from these whenever it is read, and not stored until its pay period is closed; readable by you and by administrators, not by the manager of your department";
+
+/// Bonuses and deductions, as the manifest names them.
+const ADJUSTMENTS: &str = "the bonuses and deductions an administrator recorded for you - the amount, the currency, the date it counts on and the reason they gave - with every correction kept; readable by you and by administrators, not by the manager of your department";
+
+/// Closed pay periods, as the manifest names them.
+const CLOSED_PERIODS: &str = "what your days, piecework, bonuses and deductions came to in each pay period that has been closed, date by date and entry by entry, kept as it stood at the close so that nothing arriving later changes it - and kept when a period is reopened, beside what it was closed with again; readable by you and by administrators, not by the manager of your department";
 
 /// The pay terms, as the manifest names them. A constant so the test that
 /// holds the manifest to the access rule reads the same words.
-const PAY_TERMS: &str = "how you are paid - by the hour, by the day or by the month - at what rate, in which currency, from which date and what overtime pays, with every earlier version kept and any note on it; what your hours earned under them is worked out from these and your days whenever it is read, not stored; readable by you and by administrators, not by the manager of your department";
+const PAY_TERMS: &str = "how you are paid - by the hour, by the day or by the month - at what rate, in which currency, from which date and what overtime pays, with every earlier version kept and any note on it; what your hours earned under them is worked out from these and your days whenever it is read, and not stored until its pay period is closed; readable by you and by administrators, not by the manager of your department";
 
 /// Things the server has no column for. Absence is not reassuring on its own.
 const NEVER_COLLECTED: [&str; 7] = [
@@ -625,7 +646,11 @@ mod tests {
             assert!(terms.detail.contains("not by the manager"), "{}", terms.detail);
             assert!(terms.detail.contains("every earlier version"), "{}", terms.detail);
             assert!(terms.detail.contains("overtime"), "the rules are part of the terms: {}", terms.detail);
-            assert!(terms.detail.contains("not stored"), "the accruals are derived: {}", terms.detail);
+            assert!(
+                terms.detail.contains("not stored until"),
+                "the accruals are derived while open: {}",
+                terms.detail
+            );
         }
     }
 
@@ -647,6 +672,36 @@ mod tests {
             assert!(find("employment").contains("manager of your department"), "{}", find("employment"));
             assert!(find("piecework").contains("not by the manager"), "{}", find("piecework"));
             assert!(find("piecework").contains("every correction kept"), "{}", find("piecework"));
+        }
+    }
+
+    #[test]
+    fn every_level_names_the_bonuses_and_what_a_close_keeps() {
+        // Money, so not governed by the level and not read by the manager; and
+        // a close stores a copy of it, which the manifest has to own up to.
+        for level in [PrivacyLevel::Full, PrivacyLevel::Moderate, PrivacyLevel::Coarse] {
+            let manifest = manifest(level, None, &Webhooks::default());
+            let find = |what: &str| {
+                manifest
+                    .stored
+                    .iter()
+                    .find(|s| s.what == what)
+                    .unwrap_or_else(|| panic!("{level:?} does not name the {what}"))
+                    .detail
+            };
+            assert!(
+                find("bonuses and deductions").contains("the reason they gave"),
+                "{}",
+                find("bonuses and deductions")
+            );
+            assert!(
+                find("bonuses and deductions").contains("not by the manager"),
+                "{}",
+                find("bonuses and deductions")
+            );
+            assert!(find("closed pay periods").contains("kept as it stood"), "{}", find("closed pay periods"));
+            assert!(find("closed pay periods").contains("not by the manager"), "{}", find("closed pay periods"));
+            assert!(find("pay terms").contains("until its pay period is closed"), "{}", find("pay terms"));
         }
     }
 

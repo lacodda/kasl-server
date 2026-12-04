@@ -14,7 +14,8 @@ rewritten:
   the person's kasl tasks.
 
 What they earned is [worked out on every read](/kasl-server/reference/accruals/#piecework)
-and never stored. The reasoning is in
+until its [pay period](/kasl-server/reference/pay-periods/) is closed, and
+frozen with it then. The reasoning is in
 [ADR 0031](https://github.com/lacodda/kasl-server/blob/main/docs/adr/0031-salaries-and-piecework.md).
 
 kasl has no notion of a unit - a task carries a name, a comment and a
@@ -37,7 +38,10 @@ $ curl -X POST -H "Cookie: kasl_session=..." -H "Content-Type: application/json"
 | `currency` | an ISO 4217 code |
 | `note` | why, up to 500 characters |
 
-Administrators only; answers `201` with all the person's rates. Each kind of
+Administrators only; answers `201` with all the person's rates. A rate
+starting on or before the last closed date of a
+[pay period](/kasl-server/reference/pay-periods/#what-a-closed-period-refuses)
+is refused with `409`. Each kind of
 unit is its own history under the rule the terms follow: the version in force
 on a date is the one with the latest start on or before it, and a version with
 the same start as an earlier one corrects it, which then reads as
@@ -71,7 +75,9 @@ $ curl -X POST -H "Cookie: kasl_session=..." -H "Content-Type: application/json"
 | `note` | optional, up to 500 characters |
 | `corrects` | optional: the entry this one replaces |
 
-Administrators only; answers `201` with the entry. **The task's name is read
+Administrators only; answers `201` with the entry. An entry dated in a closed
+pay period is refused with `409`, and so is a correction of one: a unit dated
+there would count in no period at all. **The task's name is read
 from the task whenever it is shown**, never copied into the entry: a
 [privacy level](/kasl-server/concepts/what-the-server-stores-about-you/) that
 stops keeping tasks takes the names away from the piecework too, and the entry

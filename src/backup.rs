@@ -42,7 +42,7 @@ use std::io::{BufRead, Write};
 /// from here, so a backup of an installation's production calendar restored as
 /// an installation with no calendar at all - a full header, a plausible row
 /// count, and the norms silently wrong on every holiday.
-pub const TABLES: [&str; 21] = [
+pub const TABLES: [&str; 24] = [
     "users",
     "departments",
     "agents",
@@ -65,6 +65,15 @@ pub const TABLES: [&str; 21] = [
     // entries they replace, checked at commit, so the rows' order is free.
     "piece_rates",
     "piece_work",
+    // Bonuses and deductions, each with the reason typed beside it
+    // (ADR 0032). Corrections point at what they replace, checked at commit.
+    "adjustments",
+    // The pay periods closed, and what each froze. Not derivable: the whole
+    // point of a close is that the figures it holds are no longer what the
+    // days and terms would say today, so a restore without them would bring
+    // back money that moves under periods long since paid (ADR 0032).
+    "pay_period_closes",
+    "pay_period_figures",
     "workdays",
     "pauses",
     "tasks",

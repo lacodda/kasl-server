@@ -49,6 +49,13 @@ read; reading your own is not recorded. [Piecework](/kasl-server/reference/piece
 is the same: `piece_rate.recorded` names the unit, its start and currency,
 `piece_work.recorded` the entry, its date, unit and task and what it corrects,
 and reading somebody else's is `piece_rates.viewed` and `piece_work.viewed`.
+[Bonuses and deductions](/kasl-server/reference/bonuses-and-deductions/) too:
+`adjustment.recorded` names the entry, its date, kind and currency and what it
+corrects, and reading somebody else's is `adjustments.viewed`.
+[Pay periods](/kasl-server/reference/pay-periods/) leave
+`pay_schedule.changed`, `pay_period.closed` with the dates and how many
+people's figures were frozen, `pay_period.reopened` with the reason, and
+`pay_period.viewed` for reading a close - everybody's money in it.
 No entry carries a rate, a quantity or an amount: who may read this log and who
 may read the money are not promised to stay the same people.
 

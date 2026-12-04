@@ -97,8 +97,12 @@ the state of another: the one it follows becomes `ended`, the one it corrects
   quietly go missing.
 - **The start may be in the past.** Setting a person up means a rate from the
   date they were hired, over history imported from kasl. A version that starts
-  in the past changes what those dates earned; closing a pay period, later in
-  the finance module, will refuse a version starting inside a closed one.
+  in the past changes what those dates earned - while their
+  [pay period](/kasl-server/reference/pay-periods/) is open. A version
+  starting on or before the last closed date is refused with `409`: that money
+  is frozen, and what it missed is settled with a
+  [bonus or a deduction](/kasl-server/reference/bonuses-and-deductions/) in a
+  period still open.
 
 ## Overtime
 

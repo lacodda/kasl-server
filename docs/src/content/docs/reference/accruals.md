@@ -1,23 +1,28 @@
 ---
 title: Accruals
-description: GET /api/v1/me/accruals and GET /api/v1/users/{id}/accruals - what the hours earned under the terms in force, date by date, with overtime, salaries and piecework.
+description: GET /api/v1/me/accruals and GET /api/v1/users/{id}/accruals - what the hours earned under the terms in force, date by date, with overtime, salaries, piecework, bonuses and deductions, frozen once a pay period is closed.
 ---
 
 An accrual is what a person's hours earned under the
 [pay terms](/kasl-server/reference/pay-terms/) in force on each date: an hourly
 rate times the hours, a day rate times the share of the day, or a salary's
-share of its month, with overtime on top - and, as a layer over any of them,
-their [piecework](/kasl-server/reference/piecework/). It is **worked out on
-every read and never stored** - from the days the agents sent, the norm of each
-date and the versions that applied to it - so a day uploaded late, or a version
-back-dated, simply changes the answer. Closing a pay period, later in the
-finance module, is where a period's figures stop moving.
+share of its month, with overtime on top - and, as layers over any of them,
+their [piecework](/kasl-server/reference/piecework/) and their
+[bonuses and deductions](/kasl-server/reference/bonuses-and-deductions/). While
+its pay period is open it is **worked out on every read** - from the days the
+agents sent, the norm of each date and the versions that applied to it - so a
+day uploaded late, or a version back-dated, simply changes the answer. Once
+the period is [closed](/kasl-server/reference/pay-periods/), its dates are
+answered from the figures frozen at the close, and nothing that arrives later
+moves them.
 
 The module is not bookkeeping: no taxes, no holiday pay, no sick pay. The
 reasoning is in
-[ADR 0028](https://github.com/lacodda/kasl-server/blob/main/docs/adr/0028-accruals-and-overtime.md)
-and, for salaries and piecework,
-[ADR 0031](https://github.com/lacodda/kasl-server/blob/main/docs/adr/0031-salaries-and-piecework.md).
+[ADR 0028](https://github.com/lacodda/kasl-server/blob/main/docs/adr/0028-accruals-and-overtime.md);
+for salaries and piecework, in
+[ADR 0031](https://github.com/lacodda/kasl-server/blob/main/docs/adr/0031-salaries-and-piecework.md);
+and for bonuses, deductions and the close, in
+[ADR 0032](https://github.com/lacodda/kasl-server/blob/main/docs/adr/0032-bonuses-deductions-and-closing-a-pay-period.md).
 
 ## Reading them
 
@@ -39,13 +44,17 @@ $ curl -H "Cookie: kasl_session=..." \
  "pieces":[
    {"entry":12,"date":"2026-10-07","unit":"page","quantity":"12","task":{"group":41,"name":"Translate the manual"},
     "status":"accrued","rate_id":3,"rate":"4.50","currency":"USD","amount":"54.00"}],
- "totals":[{"currency":"USD","amount":"1004.00","piece_amount":"54.00","worked_seconds":162000,"overtime_seconds":18000}],
- "not_accrued":{"no_terms_seconds":0,"open_days":0,"no_rate_pieces":0}}
+ "adjustments":[
+   {"id":7,"date":"2026-10-08","kind":"bonus","amount":"150.00","currency":"USD","note":"Release"}],
+ "totals":[{"currency":"USD","amount":"1154.00","piece_amount":"54.00","bonus_amount":"150.00","deduction_amount":"0.00",
+            "worked_seconds":162000,"overtime_seconds":18000}],
+ "not_accrued":{"no_terms_seconds":0,"open_days":0,"no_rate_pieces":0},
+ "closed_periods":[]}
 ```
 
 `from` and `to` are dates, both included, at most 400 days apart. Every stored
-day in the range is listed, oldest first, and every counted entry of piecework
-dated in it.
+day in the range is listed, oldest first, every counted entry of piecework
+dated in it, and every counted bonus and deduction.
 
 **A date earns the same whichever range asks.** Friday's weekly overtime
 depends on Monday to Thursday, and a salaried date's rounding on the dates
@@ -166,12 +175,32 @@ before any rate of its kind is `no_rate`, with no amount, and counted in
 listed - [`GET .../piece-work`](/kasl-server/reference/piecework/#reading-the-work)
 shows them.
 
+## Bonuses and deductions
+
+The other layer: each counted [bonus or deduction](/kasl-server/reference/bonuses-and-deductions/)
+dated in the range, with the reason it was given. `amount` is always written
+positive; `kind` says which way it goes.
+
 ## Totals
 
 One entry per currency: amounts in two currencies are never added, until
 exchange rates exist. `amount` is everything accrued in that currency - the
-dates and the pieces - and `piece_amount` the part the pieces came to;
+dates and the pieces, with the bonuses added and the deductions taken away -
+and may be below zero. `piece_amount`, `bonus_amount` and `deduction_amount`
+say what each layer came to, the deductions written positive;
 `worked_seconds` and `overtime_seconds` count the dates accrued in it.
+
+## Closed pay periods
+
+`closed_periods` lists the [closed pay periods](/kasl-server/reference/pay-periods/)
+the range reaches into, with each close's `id`, dates and `closed_at`. Their
+dates are not worked out again: the days, pieces, bonuses and deductions come
+from what was frozen when the period was closed, and the totals add them up
+like any others - so half of a closed month, or a week across a close, adds up
+from its own frozen parts. The dates outside them are worked out as usual. A
+day the agent sends late into a closed period is stored and shown on every
+screen of hours, and does not move the money; the close shows what it would
+have changed.
 
 ## Who reads them
 
@@ -190,5 +219,5 @@ with the range and never an amount.
 
 - **Amounts in different currencies are never added**: `totals` has one entry
   per currency until exchange rates exist.
-- **One-off bonuses and deductions**, and closing a pay period so its figures
-  stop moving, are the next version of the finance module.
+- **A department's manager sees no money** until the finance privilege, the
+  next version of the finance module, says who may.

@@ -68,7 +68,15 @@ raised three weeks ago, in the middle of a week; the part-timer's share is a
 version of her [employment](/kasl-server/reference/employment/). Signed in as anybody, `GET /api/v1/me/accruals` answers what
 their hours earned ([accruals](/kasl-server/reference/accruals/)); three people
 have no terms, and worked time with none in force is said to be unpriced rather
-than priced at zero.
+than priced at zero. The employee has a release bonus, typed as 25 and
+corrected to 250, and another engineer a deduction for an advance
+([bonuses and deductions](/kasl-server/reference/bonuses-and-deductions/)).
+
+**Pay periods are closed.** The schedule is half a month, and every period of
+the history is closed but the last one that has ended - so
+`GET /api/v1/pay-periods` shows closed periods, one waiting to be closed, and
+the current one ([pay periods](/kasl-server/reference/pay-periods/)). The
+employee's bonus sits in a closed period, frozen with it.
 
 **The team keeps reaching today.** The history is generated from the day it
 is seeded, and nothing moves it afterwards — so a stand left running for a

@@ -24,10 +24,13 @@ kasl's own model, so a reader who knows the agent recognizes it:
 | `webhook_deliveries` | What was sent to a chat or another system, and whether it arrived |
 | `notifications` | What each person was told |
 | `read_tokens` | Tokens a dashboard or Prometheus reads with; a hash each, never the token |
-| `pay_terms` | How each person is paid - basis, rate, currency, from which date, what overtime pays - every version, appended and never rewritten ([ADR 0027](https://github.com/lacodda/kasl-server/blob/main/docs/adr/0027-pay-terms-and-their-history.md), [ADR 0028](https://github.com/lacodda/kasl-server/blob/main/docs/adr/0028-accruals-and-overtime.md)). What the hours earned under them is derived on every read, not stored |
+| `pay_terms` | How each person is paid - basis, rate, currency, from which date, what overtime pays - every version, appended and never rewritten ([ADR 0027](https://github.com/lacodda/kasl-server/blob/main/docs/adr/0027-pay-terms-and-their-history.md), [ADR 0028](https://github.com/lacodda/kasl-server/blob/main/docs/adr/0028-accruals-and-overtime.md)). What the hours earned under them is derived on every read until its pay period is closed |
 | `employment` | The share of a full day each person owes, from which date, and when they were not employed - every version, appended and never rewritten; a version may start "from the start", and a date none covers owes a full day ([ADR 0030](https://github.com/lacodda/kasl-server/blob/main/docs/adr/0030-the-employment-history.md)). Every norm reads it |
 | `piece_rates` | What one unit of a kind of piecework pays each person, from which date - every version ([ADR 0031](https://github.com/lacodda/kasl-server/blob/main/docs/adr/0031-salaries-and-piecework.md)) |
 | `piece_work` | Units of work entered for a person on a date, optionally under a kasl task chain by number; a correction names the entry it replaces, and nothing is rewritten |
+| `adjustments` | Bonuses and deductions by an administrator's hand: a date, a kind, a positive amount, a currency and a required reason; a correction names the entry it replaces, and nothing is rewritten ([ADR 0032](https://github.com/lacodda/kasl-server/blob/main/docs/adr/0032-bonuses-deductions-and-closing-a-pay-period.md)) |
+| `pay_period_closes` | Each pay period closed: its dates, who closed it and when - and, once, who reopened it and why. The schedule that cuts the dates is two settings |
+| `pay_period_figures` | What each person's money in a closed period was made of, frozen at the close - every date with its lines, every piece, every bonus and deduction, each amount an exact decimal string. Never changed; the money of a closed period is read from here |
 
 Two differences from the agent's database are deliberate: instants are stored
 with a time zone (the agent stores bare wall-clock text, which does not survive

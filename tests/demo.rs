@@ -887,3 +887,62 @@ async fn the_demo_accrues_every_basis_and_every_rule() {
 
     server.close().await;
 }
+
+#[tokio::test]
+async fn the_demo_closes_its_periods_but_the_last_and_pays_by_hand() {
+    let Some((server, seeded)) = demo_server().await else { return };
+    assert_eq!(seeded.adjustments, 3, "a bonus typed wrong and corrected, and a deduction: {seeded:?}");
+    assert!(seeded.closed_periods >= 2, "closed halves of a month to look at: {seeded:?}");
+    let today = Utc::now().date_naive();
+
+    // The ribbon: closed periods, one ended and left to close, the current.
+    let admin = signed_in(&server, &showcased(UserRole::Admin)).await;
+    let range = format!("from={}&to={today}", today - Duration::weeks(9));
+    let (status, ribbon) = server.get_with_cookie(&format!("/api/v1/pay-periods?{range}"), Some(&admin)).await;
+    assert_eq!(status, StatusCode::OK, "{ribbon}");
+    assert_eq!(ribbon["schedule"]["kind"], "half_month");
+    let states: Vec<&str> = ribbon["periods"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|period| period["state"].as_str().unwrap())
+        .collect();
+    assert_eq!(states.iter().filter(|state| **state == "closed").count(), seeded.closed_periods, "{states:?}");
+    assert_eq!(
+        states.iter().filter(|state| **state == "open").count(),
+        1,
+        "one ended period left to close: {states:?}"
+    );
+    assert_eq!(states.last(), Some(&"current"));
+    assert_eq!(ribbon["next_to_close"]["closable"], true);
+
+    // The visitor's bonus is in a closed period, frozen, its typo corrected.
+    let employee = signed_in(&server, &showcased(UserRole::Employee)).await;
+    let range = format!("from={}&to={today}", today - Duration::weeks(8));
+    let (status, mine) = server.get_with_cookie(&format!("/api/v1/me/accruals?{range}"), Some(&employee)).await;
+    assert_eq!(status, StatusCode::OK, "{mine}");
+    assert_eq!(mine["adjustments"].as_array().unwrap().len(), 1, "the typo does not count: {mine}");
+    assert_eq!(mine["adjustments"][0]["amount"], "250.00");
+    let bonus_date = mine["adjustments"][0]["date"].as_str().unwrap().to_string();
+    assert!(
+        mine["closed_periods"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|period| period["starts_on"].as_str().unwrap() <= bonus_date.as_str() && period["ends_on"].as_str().unwrap() >= bonus_date.as_str()),
+        "the bonus is in a closed period: {mine}"
+    );
+    assert_eq!(mine["totals"][0]["bonus_amount"], "250.00");
+
+    // A closed period reads the same now as when it was closed: nothing on
+    // the demo arrives late.
+    let close = &ribbon["periods"][0]["close"]["id"];
+    let (status, detail) = server.get_with_cookie(&format!("/api/v1/pay-periods/{close}"), Some(&admin)).await;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    assert!(!detail["people"].as_array().unwrap().is_empty());
+    for person in detail["people"].as_array().unwrap() {
+        assert_eq!(person["changed"], false, "{person}");
+    }
+
+    server.close().await;
+}

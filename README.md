@@ -81,7 +81,9 @@ can be seen before an agent is installed anywhere.
   norm, with piecework on top, in any ISO currency, version by version - a
   raise never reaches back into the months before it - and what it earned,
   date by date, with daily, weekly and rest-day overtime. Computed from the
-  tracker, not from a timesheet taken on trust.
+  tracker, not from a timesheet taken on trust; bonuses and deductions by
+  hand, each with its reason; and pay periods that close, so money already
+  paid never moves.
 - **Roles and departments.** Admins, managers and employees, with visibility
   rules that keep a manager inside their own department.
 - **An audit log of everything that changes people, departments or tokens.**
@@ -109,7 +111,8 @@ including backups and the administrator account: [Installing it](https://lacodda
 v0.34.0, in daily use on a small team's own stand. Everything above holds end
 to end - ingest, dashboards, the calendar and the norm, alerts in the web UI
 and in chat, notices, notes, approval, exports, the monthly timesheet, the BI
-API, server metrics, pay terms with what the hours earned, and the phone
+API, server metrics, pay terms with what the hours earned, closed pay
+periods, and the phone
 layout. What landed in each version:
 [CHANGELOG](https://github.com/lacodda/kasl-server/blob/main/CHANGELOG.md).
 

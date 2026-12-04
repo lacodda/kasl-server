@@ -135,7 +135,10 @@ async fn a_unit_is_priced_at_the_rate_in_force_on_its_date_and_lands_in_the_tota
     assert_eq!(week["days"][0]["status"], "no_terms");
     assert_eq!(
         week["totals"],
-        json!([{ "currency": "EUR", "amount": "66.50", "piece_amount": "66.50", "worked_seconds": 0, "overtime_seconds": 0 }])
+        json!([{
+            "currency": "EUR", "amount": "66.50", "piece_amount": "66.50", "bonus_amount": "0.00", "deduction_amount": "0.00",
+            "worked_seconds": 0, "overtime_seconds": 0
+        }])
     );
 
     // A piece adds to the currency of its rate, beside the basis.

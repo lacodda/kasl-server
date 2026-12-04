@@ -37,7 +37,10 @@ use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use super::terms::{self, RATE_SCALE, clean_note, email_of, parse_currency, parse_rate};
+use super::{
+    period,
+    terms::{self, RATE_SCALE, clean_note, email_of, parse_currency, parse_rate},
+};
 use crate::{
     app::AppState,
     audit,
@@ -268,7 +271,10 @@ pub async fn record_rate(
     let rate = input.check()?;
     let email = email_of(&state.pool, target).await?;
 
-    let id = write_rate(&state.pool, target, &rate, user.user_id).await?;
+    let mut tx = state.pool.begin().await?;
+    period::require_open(&mut tx, &[rate.effective_from], "a piece rate starting").await?;
+    let id = write_rate(&mut *tx, target, &rate, user.user_id).await?;
+    tx.commit().await?;
     let history = rate_history(&state.pool, target).await?;
     let corrects = history
         .units
@@ -597,7 +603,7 @@ pub async fn my_work(State(state): State<AppState>, user: CurrentUser, Query(ran
 /// necessarily this one: a rate recorded later prices it then, and a unit
 /// nobody ever priced is a typo. The task, when named, must be one of the
 /// person's own; a correction must correct one of the person's entries, and
-/// one nothing has corrected yet.
+/// one nothing has corrected yet. Neither date may be in a closed pay period.
 pub async fn record_entry(
     State(state): State<AppState>,
     user: CurrentUser,
@@ -635,6 +641,7 @@ pub async fn record_entry(
         }
     }
 
+    let mut dates = vec![entry.date];
     if let Some(corrected) = entry.corrects {
         match self::entry(&state.pool, corrected).await? {
             Some(previous) if previous.user_id == target => {
@@ -644,12 +651,17 @@ pub async fn record_entry(
                         format!("entry {corrected} has already been corrected by entry {by}: correct that one"),
                     ));
                 }
+                dates.push(previous.date);
             }
             _ => return Err(ApiError::new(StatusCode::NOT_FOUND, format!("no entry {corrected} for this person"))),
         }
     }
 
-    let id = write_entry(&state.pool, target, &entry, user.user_id).await.map_err(|error| match &error {
+    // Neither the entry nor the one it corrects may be dated in a closed pay
+    // period: a unit dated there would count in no period at all (ADR 0032).
+    let mut tx = state.pool.begin().await?;
+    period::require_open(&mut tx, &dates, "piecework").await?;
+    let id = write_entry(&mut *tx, target, &entry, user.user_id).await.map_err(|error| match &error {
         // Two corrections of one entry at the same moment: the unique index
         // lets one through.
         sqlx::Error::Database(db) if db.is_unique_violation() => ApiError::new(
@@ -658,6 +670,7 @@ pub async fn record_entry(
         ),
         _ => ApiError::from(error),
     })?;
+    tx.commit().await?;
 
     tracing::info!(user = %target, entry = id, by = %user.user_id, "recorded piecework");
     // The entry, its date and unit - not the quantity, which with the rate is
@@ -687,7 +700,7 @@ pub async fn record_entry(
 // Pricing ---------------------------------------------------------------------
 
 /// Where a counted entry stands in an accrual.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PieceStatus {
     /// Priced at the rate in force for its unit on its date.
@@ -697,24 +710,29 @@ pub enum PieceStatus {
     NoRate,
 }
 
-/// One counted entry, priced.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// One counted entry, priced. Serialized only to be frozen with a closed
+/// period, every amount as an exact decimal string; the task's name is not
+/// in it, and is read from the task when shown.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Priced {
     pub entry: i64,
     pub date: NaiveDate,
     pub unit: String,
+    #[serde(with = "rust_decimal::serde::str")]
     pub quantity: Decimal,
     pub task_group: Option<i32>,
     pub status: PieceStatus,
     /// The rate version that priced it.
     pub rate: Option<RateRef>,
     /// Quantity times rate, rounded once; `None` unless accrued.
+    #[serde(with = "rust_decimal::serde::str_option")]
     pub amount: Option<Decimal>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RateRef {
     pub id: i64,
+    #[serde(with = "rust_decimal::serde::str")]
     pub rate: Decimal,
     pub currency: String,
 }

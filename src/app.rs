@@ -77,12 +77,16 @@ pub fn router_with(pool: PgPool, config: &Config, recorder: Arc<metrics::Recorde
         // made of, and from when (ADR 0030).
         .route("/me/employment", get(employment::mine))
         // What the person's hours earned under those terms, date by date
-        // (ADR 0028). Derived on every read, like the norm.
+        // (ADR 0028). Derived on every read, like the norm - except in a
+        // closed pay period, whose figures were frozen with it (ADR 0032).
         .route("/me/accruals", get(pay::accrual::mine))
         // What a unit of the person's piecework pays, and the units entered
         // for them (ADR 0031).
         .route("/me/piece-rates", get(pay::piece::my_rates))
         .route("/me/piece-work", get(pay::piece::my_work))
+        // The person's bonuses and deductions, each with its reason
+        // (ADR 0032).
+        .route("/me/adjustments", get(pay::adjustment::mine))
         // Other people's data, for whoever is entitled to it. Separate routes
         // from `/me` on purpose: here a permission is checked, and a route that
         // sometimes checks one is a route where forgetting is invisible.
@@ -187,6 +191,17 @@ pub fn router_with(pool: PgPool, config: &Config, recorder: Arc<metrics::Recorde
         // (ADR 0031).
         .route("/users/{id}/piece-rates", get(pay::piece::rates_of_user).post(pay::piece::record_rate))
         .route("/users/{id}/piece-work", get(pay::piece::work_of_user).post(pay::piece::record_entry))
+        // One-off bonuses and deductions, the other layer: each with a reason,
+        // corrected by a later entry, never rewritten (ADR 0032).
+        .route("/users/{id}/adjustments", get(pay::adjustment::of_user).post(pay::adjustment::record))
+        // Pay periods: the schedule that cuts the dates, the ribbon of
+        // periods, and the close that freezes one - for the whole team at
+        // once, so an administrator's (ADR 0032).
+        .route("/pay-periods", get(pay::period::list))
+        .route("/pay-periods/schedule", get(pay::period::show_schedule).put(pay::period::put_schedule))
+        .route("/pay-periods/close", post(pay::period::close))
+        .route("/pay-periods/{id}", get(pay::period::show))
+        .route("/pay-periods/{id}/reopen", post(pay::period::reopen))
         // The record of who did what. Administrators only, and no way to
         // delete from it (ADR 0010).
         .route("/audit", get(audit::list))

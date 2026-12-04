@@ -86,6 +86,14 @@ is the same: the units an administrator entered for you and what each kind
 pays, read by you and the administrators. An entry names the kasl task the
 work was done under by its number only, and the name is read from the task -
 so under `coarse`, where tasks are not stored, no name is either.
+[Bonuses and deductions](/kasl-server/reference/bonuses-and-deductions/) too:
+each with the reason the administrator gave, which you read beside the amount.
+
+What your hours earned is worked out whenever it is read, and stored only once
+its [pay period is closed](/kasl-server/reference/pay-periods/): then it is
+kept as it stood at the close - every date with its lines, every piece, every
+bonus and deduction - so that the money already paid does not move. That is a
+line of its own in the manifest, read by you and the administrators.
 
 Your [employment](/kasl-server/reference/employment/) - the share of a full day
 you owe from which date, and the day you left - is typed in by an

@@ -34,6 +34,9 @@ $ curl -X DELETE http://127.0.0.1:8080/api/v1/agents/b749b090-... -H "Cookie: ka
 | `GET /me/pay-terms` | anyone signed in, for their own terms |
 | `GET`/`POST /users/{id}/piece-rates`, `GET`/`POST /users/{id}/piece-work` | admin |
 | `GET /me/piece-rates`, `GET /me/piece-work` | anyone signed in, for their own piecework |
+| `GET`/`POST /users/{id}/adjustments` | admin |
+| `GET /me/adjustments` | anyone signed in, for their own bonuses and deductions |
+| `GET`/`PUT /pay-periods/schedule`, `GET /pay-periods`, `POST /pay-periods/close`, `GET /pay-periods/{id}`, `POST /pay-periods/{id}/reopen` | admin |
 | `GET /users/{id}/accruals` | admin |
 | `GET /me/accruals` | anyone signed in, for what their own hours earned |
 | `POST /auth/password` | anyone signed in, for their own password |
@@ -97,8 +100,16 @@ $ curl -X POST http://127.0.0.1:8080/api/v1/users/9b5c1fd8-.../pay-terms -H "Coo
 ```
 
 The person reads their own terms; a department's manager does not read anyone's.
-See [pay terms](/kasl-server/reference/pay-terms/), and [piecework](/kasl-server/reference/piecework/)
-for a fee per unit of work on top of the basis.
+See [pay terms](/kasl-server/reference/pay-terms/), [piecework](/kasl-server/reference/piecework/)
+for a fee per unit of work on top of the basis, and
+[bonuses and deductions](/kasl-server/reference/bonuses-and-deductions/) for
+money given or taken by hand, each with its reason.
+
+**Closing a pay period** freezes what everybody earned in it. Set the schedule
+once - `PUT /api/v1/pay-periods/schedule` with `{"kind":"month","from":"2026-11-01"}`
+- and close each period after it ends; from then on its money does not move,
+whatever arrives late, and a back-dated rate or bonus is refused. See
+[pay periods](/kasl-server/reference/pay-periods/).
 
 **How much of a full day someone owes** is their
 [employment](/kasl-server/reference/employment/), a history too: half time from
