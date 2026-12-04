@@ -59,7 +59,7 @@ use crate::{
 
 /// The advisory lock that orders closes against the money's writers: a close
 /// or a reopen holds it alone, a writer shares it. "kaslpay" in ASCII.
-const LOCK: i64 = 0x6b61_736c_7061_79;
+const LOCK: i64 = 0x006b_6173_6c70_6179;
 
 /// The version of the frozen document's shape. A reader meeting another one
 /// refuses it rather than misreading money.
@@ -836,7 +836,7 @@ async fn detail(pool: &PgPool, id: i64) -> Result<CloseView, ApiError> {
     }
 
     let names: Vec<(Uuid, String, String)> = sqlx::query_as("SELECT id, display_name, email FROM users WHERE id = ANY($1)")
-        .bind(&ids)
+        .bind(ids)
         .fetch_all(pool)
         .await?;
     let mut people = Vec::with_capacity(names.len());
