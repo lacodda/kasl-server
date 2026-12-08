@@ -83,7 +83,7 @@ rust_decimal = { version = "1.43.0", features = ["serde-float", "serde-with-str"
 rust_xlsxwriter = { version = "0.105.0", features = ["chrono"] }
 rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
+serde_json = "1.0.157"
 sha2 = "0.11.3"
 # Default features drag in the "any" driver, which pulls sqlx-sqlite and
 # sqlx-mysql (and their native libsqlite3-sys) even though this server only
