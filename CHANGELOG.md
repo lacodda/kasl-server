@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.36.0] - 2026-12-08
+
+### Build
+- Take serde_json 1.0.157 for three advisories
+
+### Features
+- Put everybody's pay behind a finance privilege
+
 ## [0.35.0] - 2026-12-04
 
 ### Bug Fixes
