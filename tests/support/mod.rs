@@ -344,6 +344,21 @@ impl TestServer {
             .expect("the admin fixture should be created");
     }
 
+    /// Gives an existing user the finance privilege, as a fixture.
+    ///
+    /// Straight into the table: who may give it through the API is what
+    /// `tests/finance.rs` holds, and the money's own tests need somebody who
+    /// already has it (ADR 0033).
+    pub async fn grant_finance(&self, email: &str) {
+        let updated = sqlx::query("UPDATE users SET finance = true WHERE lower(email) = lower($1)")
+            .bind(email)
+            .execute(&self.pool)
+            .await
+            .expect("the finance fixture should apply")
+            .rows_affected();
+        assert_eq!(updated, 1, "no account {email} to give the finance privilege to");
+    }
+
     /// Gives an existing user a password without changing their role.
     pub async fn set_password(&self, email: &str, password: &str) {
         let hash = kasl_server::session::hash_password(password).expect("hashing should succeed");

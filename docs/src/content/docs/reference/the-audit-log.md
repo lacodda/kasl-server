@@ -42,7 +42,8 @@ token is.
 [Pay terms](/kasl-server/reference/pay-terms/) are recorded as
 `pay_terms.recorded`, against the person they are about, with the version's
 id, start, basis and currency, whether it has overtime rules - and, for a
-correction, the version it corrects. An administrator reading somebody else's
+correction, the version it corrects. Somebody with
+[access to pay](/kasl-server/reference/access-to-pay/) reading somebody else's
 terms is `pay_terms.viewed`, and somebody else's
 [accruals](/kasl-server/reference/accruals/) `accruals.viewed`, with the range
 read; reading your own is not recorded. [Piecework](/kasl-server/reference/piecework/)
@@ -56,8 +57,13 @@ corrects, and reading somebody else's is `adjustments.viewed`.
 `pay_schedule.changed`, `pay_period.closed` with the dates and how many
 people's figures were frozen, `pay_period.reopened` with the reason, and
 `pay_period.viewed` for reading a close - everybody's money in it.
-No entry carries a rate, a quantity or an amount: who may read this log and who
-may read the money are not promised to stay the same people.
+No entry carries a rate, a quantity or an amount: who reads this log and who
+reads the money are different people unless an administrator was also given
+access to pay. That access itself is `finance.granted` and
+`finance.withdrawn`, naming whom it was given to or taken from, with
+`details.recovery` when an administrator gave it because nobody held it; a
+`finance.granted` with no actor is the 0.36 upgrade, which gave it to every
+active administrator.
 
 [Employment](/kasl-server/reference/employment/) is recorded as
 `employment.recorded`, with the version, its start, the share and whether the

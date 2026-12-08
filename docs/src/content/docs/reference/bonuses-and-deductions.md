@@ -1,6 +1,6 @@
 ---
 title: Bonuses and deductions
-description: GET/POST /api/v1/users/{id}/adjustments and GET /api/v1/me/adjustments - one-off money by an administrator's hand, each with its reason, corrected rather than edited.
+description: GET/POST /api/v1/users/{id}/adjustments and GET /api/v1/me/adjustments - one-off money by the hand of whoever keeps the pay, each with its reason, corrected rather than edited.
 ---
 
 A bonus for a release, a deduction for an advance already paid: one-off money,
@@ -30,7 +30,7 @@ $ curl -X POST -H "Cookie: kasl_session=..." -H "Content-Type: application/json"
 | `note` | **required**, up to 500 characters: why the money is given or taken. The person reads it |
 | `corrects` | optional: the entry this one replaces |
 
-Administrators only; answers `201` with the entry. A date in a
+[The finance privilege](/kasl-server/reference/access-to-pay/) only; answers `201` with the entry. A date in a
 [closed pay period](/kasl-server/reference/pay-periods/#what-a-closed-period-refuses)
 is refused with `409`: that money is frozen, and what the period missed is
 settled by an entry dated in one still open.
@@ -67,10 +67,10 @@ accruals list only the counted ones.
 | Who | What |
 | --- | --- |
 | the person | their own, with the reasons, at `GET /api/v1/me/adjustments` |
-| administrators | anybody's; and they record them |
-| the manager of a department | nothing - they see the days, not the money (`403`) |
+| [the finance privilege](/kasl-server/reference/access-to-pay/) | anybody's; and they record them |
+| the manager of a department, an administrator | nothing for the role alone (`403`) |
 
 Recording one is `adjustment.recorded` in
 [the audit log](/kasl-server/reference/the-audit-log/), naming the entry, its
 date, kind and currency and what it corrects - never the amount; an
-administrator reading somebody else's is `adjustments.viewed`.
+holder reading somebody else's is `adjustments.viewed`.

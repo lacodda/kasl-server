@@ -94,6 +94,10 @@ pub struct SessionUser {
     pub session_id: Uuid,
     pub user_id: Uuid,
     pub role: crate::model::UserRole,
+    /// Whether they hold the finance privilege: other people's money, beside
+    /// whatever the role gives (ADR 0033). Read with the session, like the
+    /// role, so withdrawing it takes effect on the next request.
+    pub finance: bool,
     /// Read alongside the rest so an audit entry can name the actor without a
     /// second query per recorded action.
     pub email: String,
@@ -105,8 +109,8 @@ pub struct SessionUser {
 /// its welcome must not authenticate anyone even if the sweep that deletes it
 /// has not run.
 pub async fn authenticate(pool: &PgPool, token: &str) -> Result<Option<SessionUser>> {
-    let row: Option<(Uuid, Uuid, crate::model::UserRole, String)> = sqlx::query_as(
-        "SELECT s.id, s.user_id, u.role, u.email FROM sessions s
+    let row: Option<(Uuid, Uuid, crate::model::UserRole, bool, String)> = sqlx::query_as(
+        "SELECT s.id, s.user_id, u.role, u.finance, u.email FROM sessions s
          JOIN users u ON u.id = s.user_id
          WHERE s.token_hash = $1 AND s.expires_at > now() AND u.active",
     )
@@ -114,7 +118,9 @@ pub async fn authenticate(pool: &PgPool, token: &str) -> Result<Option<SessionUs
     .fetch_optional(pool)
     .await?;
 
-    let Some((session_id, user_id, role, email)) = row else { return Ok(None) };
+    let Some((session_id, user_id, role, finance, email)) = row else {
+        return Ok(None);
+    };
 
     // Rolling expiry, best-effort: someone working through the day should not
     // be logged out mid-afternoon, and failing to extend costs them nothing
@@ -132,6 +138,7 @@ pub async fn authenticate(pool: &PgPool, token: &str) -> Result<Option<SessionUs
         session_id,
         user_id,
         role,
+        finance,
         email,
     }))
 }

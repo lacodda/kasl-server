@@ -16,7 +16,7 @@ set-cookie: kasl_session=b7857303342e1a4b...; Path=/; HttpOnly; SameSite=Strict;
 {"status":"ok"}
 
 $ curl -H "Cookie: kasl_session=b7857303342e1a4b..." http://127.0.0.1:8080/api/v1/auth/me
-{"id":"de836432-5dce-4705-9344-a65b356fc662","email":"boss@example.com","display_name":"boss@example.com","role":"admin"}
+{"id":"de836432-5dce-4705-9344-a65b356fc662","email":"boss@example.com","display_name":"boss@example.com","role":"admin","finance":true}
 ```
 
 `POST /auth/logout` ends this session, `POST /auth/logout-everywhere` ends all of

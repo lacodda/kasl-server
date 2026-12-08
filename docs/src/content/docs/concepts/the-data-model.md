@@ -8,7 +8,7 @@ kasl's own model, so a reader who knows the agent recognizes it:
 
 | Table | Holds |
 | --- | --- |
-| `users` | People, their role - admin, manager, employee - and whether their account is in use |
+| `users` | People, their role - admin, manager, employee - whether they hold the [finance privilege](/kasl-server/reference/access-to-pay/) that reads everybody's pay, which no role gives ([ADR 0033](https://github.com/lacodda/kasl-server/blob/main/docs/adr/0033-the-finance-privilege.md)), and whether their account is in use |
 | `sessions` | Browser sign-ins; a token hash each, never the token |
 | `departments` | Groups of people, each naming the manager who runs it |
 | `audit_log` | Who did what, to whom, and when; append-only |

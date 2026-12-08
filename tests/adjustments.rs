@@ -19,6 +19,9 @@ const EMPLOYEE: (&str, &str) = ("employee@example.test", "employee-password");
 
 async fn admin_and_employee(server: &TestServer) -> (String, String) {
     server.add_admin(ADMIN.0, ADMIN.1).await;
+    // An administrator who also keeps the pay: the role reads the audit log,
+    // the privilege the money (ADR 0033).
+    server.grant_finance(ADMIN.0).await;
     let (status, cookie, _) = server.login(ADMIN.0, ADMIN.1).await;
     assert_eq!(status, StatusCode::OK, "the administrator should sign in");
     let employee: String = sqlx::query_scalar("SELECT id::text FROM users WHERE lower(email) = lower($1)")
@@ -268,7 +271,7 @@ async fn a_correction_takes_an_entrys_place_and_a_withdrawal_takes_it_away() {
 }
 
 #[tokio::test]
-async fn adjustments_are_read_by_the_person_and_administrators_and_the_log_names_no_amount() {
+async fn adjustments_are_read_by_the_person_and_the_finance_privilege_and_the_log_names_no_amount() {
     let Some(server) = TestServer::start().await else { return };
     let (admin, employee) = admin_and_employee(&server).await;
     let (status, _) = adjust(
@@ -283,7 +286,7 @@ async fn adjustments_are_read_by_the_person_and_administrators_and_the_log_names
     let cookie = employee_cookie(&server).await;
     let path = format!("/api/v1/users/{employee}/adjustments?from=2026-10-01&to=2026-10-31");
     let (status, _) = server.get_with_cookie(&path, Some(&cookie)).await;
-    assert_eq!(status, StatusCode::FORBIDDEN, "somebody's money is the administrators'");
+    assert_eq!(status, StatusCode::FORBIDDEN, "somebody's money is the finance privilege's");
     let (status, _) = adjust(
         &server,
         &cookie,

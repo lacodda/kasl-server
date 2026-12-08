@@ -22,6 +22,9 @@ const WEEK: [&str; 5] = ["2026-10-05", "2026-10-06", "2026-10-07", "2026-10-08",
 
 async fn admin_and_employee(server: &TestServer) -> (String, String) {
     server.add_admin(ADMIN.0, ADMIN.1).await;
+    // An administrator who also keeps the pay: the role reads the audit log,
+    // the privilege the money (ADR 0033).
+    server.grant_finance(ADMIN.0).await;
     let (status, cookie, _) = server.login(ADMIN.0, ADMIN.1).await;
     assert_eq!(status, StatusCode::OK, "the administrator should sign in");
     let employee: String = sqlx::query_scalar("SELECT id::text FROM users WHERE lower(email) = lower($1)")
@@ -298,7 +301,7 @@ async fn what_is_not_accrued_is_said() {
 }
 
 #[tokio::test]
-async fn the_money_is_read_by_the_person_and_administrators_only() {
+async fn the_money_is_read_by_the_person_and_the_finance_privilege_only() {
     let Some(server) = TestServer::start().await else { return };
     let (admin, employee) = admin_and_employee(&server).await;
     record(

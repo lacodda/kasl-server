@@ -2,8 +2,8 @@
 //!
 //! `GET` and `PUT /api/v1/pay-periods/schedule`, `GET /api/v1/pay-periods`,
 //! `POST /api/v1/pay-periods/close`, `GET /api/v1/pay-periods/{id}` and
-//! `POST /api/v1/pay-periods/{id}/reopen` - administrators only, until the
-//! finance privilege exists.
+//! `POST /api/v1/pay-periods/{id}/reopen` - whoever holds the finance
+//! privilege (ADR 0033): a close freezes everybody's money at once.
 //!
 //! Money is priced date by date (ADR 0028, 0031); a period only cuts the
 //! ribbon of dates into pieces - a week, two, half a month, a month. Until a
@@ -355,7 +355,7 @@ async fn people_in(pool: &PgPool, span: Span) -> Result<Vec<Uuid>, ApiError> {
 /// The schedule as the API answers it.
 #[derive(Debug, Serialize)]
 pub struct ScheduleView {
-    /// Absent until an administrator sets a schedule.
+    /// Absent until somebody with the finance privilege sets a schedule.
     pub kind: Option<Kind>,
     /// The first date of the first period.
     pub from: Option<NaiveDate>,
@@ -374,7 +374,7 @@ async fn schedule_view(pool: &PgPool) -> Result<ScheduleView, ApiError> {
 
 /// The schedule.
 pub async fn show_schedule(State(state): State<AppState>, user: CurrentUser) -> Result<impl IntoResponse, ApiError> {
-    user.require_admin()?;
+    user.require_finance()?;
     Ok(Json(schedule_view(&state.pool).await?))
 }
 
@@ -393,7 +393,7 @@ pub struct NewSchedule {
 /// only while nothing is closed - after that it is where the closed periods
 /// begin.
 pub async fn put_schedule(State(state): State<AppState>, user: CurrentUser, Json(input): Json<NewSchedule>) -> Result<impl IntoResponse, ApiError> {
-    user.require_admin()?;
+    user.require_finance()?;
     let mut tx = state.pool.begin().await?;
     lock_alone(&mut tx).await?;
     let was = schedule(&mut *tx).await?;
@@ -506,7 +506,7 @@ pub struct Periods {
 /// The periods overlapping a range: the closed ones as they were closed, the
 /// open ones as the schedule cuts them now.
 pub async fn list(State(state): State<AppState>, user: CurrentUser, Query(range): Query<Range>) -> Result<impl IntoResponse, ApiError> {
-    user.require_admin()?;
+    user.require_finance()?;
     validate_range(&range)?;
     let today = Norm::today(&state.pool).await?;
     let schedule = schedule(&state.pool).await?;
@@ -655,7 +655,7 @@ pub async fn close_next(pool: &PgPool, closed_by: Uuid, expected: Span, today: N
 
 /// Closes the next pay period, named in full in the request.
 pub async fn close(State(state): State<AppState>, user: CurrentUser, Json(request): Json<CloseRequest>) -> Result<impl IntoResponse, ApiError> {
-    user.require_admin()?;
+    user.require_finance()?;
     let expected = Span {
         starts_on: request.starts_on,
         ends_on: request.ends_on,
@@ -696,7 +696,7 @@ pub async fn reopen(
     Path(id): Path<i64>,
     Json(request): Json<ReopenRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
-    user.require_admin()?;
+    user.require_finance()?;
     let reason = clean_note(Some(request.reason))?.ok_or_else(|| ApiError::bad_request("reason is required: say why the period is reopened"))?;
 
     let mut tx = state.pool.begin().await?;
@@ -746,7 +746,7 @@ pub async fn reopen(
 /// One close, whole. Reading it reads everybody's money in the period, and is
 /// recorded.
 pub async fn show(State(state): State<AppState>, user: CurrentUser, Path(id): Path<i64>) -> Result<impl IntoResponse, ApiError> {
-    user.require_admin()?;
+    user.require_finance()?;
     let detail = detail(&state.pool, id).await?;
     audit::Entry::new(audit::action::PAY_PERIOD_VIEWED)
         .by(user.user_id)

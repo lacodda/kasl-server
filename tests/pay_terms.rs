@@ -18,6 +18,9 @@ const EMPLOYEE: (&str, &str) = ("employee@example.test", "employee-password");
 /// The administrator's cookie and the seeded employee's id.
 async fn admin_and_employee(server: &TestServer) -> (String, String) {
     server.add_admin(ADMIN.0, ADMIN.1).await;
+    // An administrator who also keeps the pay: the role reads the audit log,
+    // the privilege the money (ADR 0033).
+    server.grant_finance(ADMIN.0).await;
     let (status, cookie, _) = server.login(ADMIN.0, ADMIN.1).await;
     assert_eq!(status, StatusCode::OK, "the administrator should sign in");
     let employee: String = sqlx::query_scalar("SELECT id::text FROM users WHERE lower(email) = lower($1)")
@@ -164,7 +167,7 @@ async fn a_mistake_is_corrected_by_a_later_version_with_the_same_start() {
 }
 
 #[tokio::test]
-async fn only_an_administrator_reads_or_writes_somebody_else_s_terms() {
+async fn only_the_finance_privilege_reads_or_writes_somebody_else_s_terms() {
     let Some(server) = TestServer::start().await else { return };
     let (admin, employee) = admin_and_employee(&server).await;
     record(&server, &admin, &employee, hourly("2026-01-01", "20")).await;
@@ -390,6 +393,7 @@ async fn the_database_keeps_the_history_whatever_a_handler_does() {
     // still named as the author of a version whose own account is not gone
     // yet. Only a check at commit lets the reseed through.
     server.add_admin("second@example.test", "second-password").await;
+    server.grant_finance("second@example.test").await;
     let (_, second, _) = server.login("second@example.test", "second-password").await;
     let second = second.expect("the second administrator signs in");
     let first_id: String = sqlx::query_scalar("SELECT id::text FROM users WHERE email = $1")

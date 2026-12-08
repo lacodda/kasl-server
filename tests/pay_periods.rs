@@ -20,6 +20,9 @@ const EMPLOYEE: (&str, &str) = ("employee@example.test", "employee-password");
 
 async fn admin_and_employee(server: &TestServer) -> (String, String) {
     server.add_admin(ADMIN.0, ADMIN.1).await;
+    // An administrator who also keeps the pay: the role reads the audit log,
+    // the privilege the money (ADR 0033).
+    server.grant_finance(ADMIN.0).await;
     let (status, cookie, _) = server.login(ADMIN.0, ADMIN.1).await;
     assert_eq!(status, StatusCode::OK, "the administrator should sign in");
     let employee: String = sqlx::query_scalar("SELECT id::text FROM users WHERE lower(email) = lower($1)")
@@ -378,7 +381,7 @@ async fn a_period_that_has_not_ended_cannot_be_closed() {
 }
 
 #[tokio::test]
-async fn pay_periods_are_the_administrators() {
+async fn pay_periods_are_the_finance_privilege_s() {
     let Some(server) = TestServer::start().await else { return };
     let (admin, _) = october(&server).await;
     let (status, closed) = close(&server, &admin, "2026-10-01", "2026-10-31").await;

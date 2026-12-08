@@ -1,7 +1,8 @@
-//! Bonuses and deductions: one-off money by an administrator's hand
+//! Bonuses and deductions: one-off money by the hand of whoever keeps the pay
 //! (ADR 0032).
 //!
-//! `GET` and `POST /api/v1/users/{id}/adjustments` for an administrator, and
+//! `GET` and `POST /api/v1/users/{id}/adjustments` for whoever holds the
+//! finance privilege (ADR 0033), and
 //! `GET /api/v1/me/adjustments` for the person.
 //!
 //! A layer over the basis, like piecework (ADR 0027): a bonus for a release, a
@@ -311,15 +312,15 @@ async fn adjustments_of(pool: &PgPool, user_id: Uuid, range: &Range) -> Result<A
     })
 }
 
-/// Somebody's bonuses and deductions. Administrators only, like the rest of
-/// their pay; reading another person's is recorded with the range.
+/// Somebody's bonuses and deductions. The finance privilege's, like the rest
+/// of their pay; reading another person's is recorded with the range.
 pub async fn of_user(
     State(state): State<AppState>,
     user: CurrentUser,
     Path(target): Path<Uuid>,
     Query(range): Query<Range>,
 ) -> Result<impl IntoResponse, ApiError> {
-    user.require_admin()?;
+    user.require_finance()?;
     validate_range(&range)?;
     let email = email_of(&state.pool, target).await?;
     let adjustments = adjustments_of(&state.pool, target, &range).await?;
@@ -342,8 +343,8 @@ pub async fn mine(State(state): State<AppState>, user: CurrentUser, Query(range)
     Ok(Json(adjustments_of(&state.pool, user.user_id, &range).await?))
 }
 
-/// Records a bonus or a deduction for somebody, or corrects one.
-/// Administrators only, until the finance privilege exists.
+/// Records a bonus or a deduction for somebody, or corrects one. The finance
+/// privilege's (ADR 0033).
 ///
 /// A correction must correct one of the person's entries, and one nothing has
 /// corrected yet. Neither the new entry's date nor the corrected one's may be
@@ -355,7 +356,7 @@ pub async fn record(
     Path(target): Path<Uuid>,
     Json(input): Json<NewEntry>,
 ) -> Result<impl IntoResponse, ApiError> {
-    user.require_admin()?;
+    user.require_finance()?;
     let entry = input.check()?;
     let email = email_of(&state.pool, target).await?;
 

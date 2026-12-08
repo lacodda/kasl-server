@@ -85,7 +85,9 @@ can be seen before an agent is installed anywhere.
   hand, each with its reason; and pay periods that close, so money already
   paid never moves.
 - **Roles and departments.** Admins, managers and employees, with visibility
-  rules that keep a manager inside their own department.
+  rules that keep a manager inside their own department - and the pay behind
+  a privilege of its own that no role gives, the administrator's included;
+  every employee sees by name who holds it.
 - **An audit log of everything that changes people, departments or tokens.**
 - **Self-hosted, one binary.** API and web UI in one file, plus PostgreSQL -
   your data stays on your infrastructure, and Prometheus reads the server's
@@ -112,8 +114,7 @@ v0.35.0, in daily use on a small team's own stand. Everything above holds end
 to end - ingest, dashboards, the calendar and the norm, alerts in the web UI
 and in chat, notices, notes, approval, exports, the monthly timesheet, the BI
 API, server metrics, pay terms with what the hours earned, closed pay
-periods, and the phone
-layout. What landed in each version:
+periods, access to pay apart from the roles, and the phone layout. What landed in each version:
 [CHANGELOG](https://github.com/lacodda/kasl-server/blob/main/CHANGELOG.md).
 
 ## Documentation

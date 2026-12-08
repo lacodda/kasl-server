@@ -30,14 +30,16 @@ $ curl -X DELETE http://127.0.0.1:8080/api/v1/agents/b749b090-... -H "Cookie: ka
 | `GET /users/{id}/employment` | admin (everyone), manager (their departments) |
 | `POST /users/{id}/employment` | admin |
 | `GET /me/employment` | anyone signed in, for their own share of a full day |
-| `GET`/`POST /users/{id}/pay-terms` | admin |
+| `PUT /users/{id}/finance` | [finance](/kasl-server/reference/access-to-pay/) holders; an admin only while nobody active holds it |
+| `GET /finance/people` | [finance](/kasl-server/reference/access-to-pay/) holders |
+| `GET`/`POST /users/{id}/pay-terms` | [finance](/kasl-server/reference/access-to-pay/) holders |
 | `GET /me/pay-terms` | anyone signed in, for their own terms |
-| `GET`/`POST /users/{id}/piece-rates`, `GET`/`POST /users/{id}/piece-work` | admin |
+| `GET`/`POST /users/{id}/piece-rates`, `GET`/`POST /users/{id}/piece-work` | [finance](/kasl-server/reference/access-to-pay/) holders |
 | `GET /me/piece-rates`, `GET /me/piece-work` | anyone signed in, for their own piecework |
-| `GET`/`POST /users/{id}/adjustments` | admin |
+| `GET`/`POST /users/{id}/adjustments` | [finance](/kasl-server/reference/access-to-pay/) holders |
 | `GET /me/adjustments` | anyone signed in, for their own bonuses and deductions |
-| `GET`/`PUT /pay-periods/schedule`, `GET /pay-periods`, `POST /pay-periods/close`, `GET /pay-periods/{id}`, `POST /pay-periods/{id}/reopen` | admin |
-| `GET /users/{id}/accruals` | admin |
+| `GET`/`PUT /pay-periods/schedule`, `GET /pay-periods`, `POST /pay-periods/close`, `GET /pay-periods/{id}`, `POST /pay-periods/{id}/reopen` | [finance](/kasl-server/reference/access-to-pay/) holders |
+| `GET /users/{id}/accruals` | [finance](/kasl-server/reference/access-to-pay/) holders |
 | `GET /me/accruals` | anyone signed in, for what their own hours earned |
 | `POST /auth/password` | anyone signed in, for their own password |
 | `GET /audit` | admin |
@@ -91,15 +93,31 @@ Agent tokens are shown once and stored as a SHA-256. The reasoning is in
 [ADR 0008](https://github.com/lacodda/kasl-server/blob/main/docs/adr/0008-roles-and-agent-tokens.md)
 and [ADR 0009](https://github.com/lacodda/kasl-server/blob/main/docs/adr/0009-departments-and-visibility.md).
 
-**How someone is paid** is recorded by an administrator, as a history rather
-than a field: a raise is a new version starting on its own date, and the old
-rate keeps the dates before it.
+**Money is not the administrator's.** Everybody's pay is read and written by
+the people holding the [finance privilege](/kasl-server/reference/access-to-pay/),
+whatever their role: a bookkeeper can hold it as an employee, and an
+administrator holds it only when it was given to them. On a new installation
+nobody holds it, and an administrator gives it - to the person who keeps the
+pay, or to themselves:
+
+```console
+$ curl -X PUT http://127.0.0.1:8080/api/v1/users/4e0c2a1b-.../finance -H "Cookie: kasl_session=..."     -H "Content-Type: application/json" -d '{"finance": true}'
+```
+
+From then on the holders hand it on; an administrator gives it again only when
+nobody active holds it. Upgrading from 0.35, every active administrator keeps
+it until a holder withdraws it.
+
+**How someone is paid** is recorded by a holder of the privilege, as a history
+rather than a field: a raise is a new version starting on its own date, and the
+old rate keeps the dates before it.
 
 ```console
 $ curl -X POST http://127.0.0.1:8080/api/v1/users/9b5c1fd8-.../pay-terms -H "Cookie: kasl_session=..."     -H "Content-Type: application/json"     -d '{"effective_from":"2026-11-01","basis":"monthly","rate":"4200","currency":"EUR","note":"hired"}'
 ```
 
-The person reads their own terms; a department's manager does not read anyone's.
+The person reads their own terms; a department's manager does not read
+anyone's, and neither does an administrator without the privilege.
 See [pay terms](/kasl-server/reference/pay-terms/), [piecework](/kasl-server/reference/piecework/)
 for a fee per unit of work on top of the basis, and
 [bonuses and deductions](/kasl-server/reference/bonuses-and-deductions/) for

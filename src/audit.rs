@@ -99,6 +99,13 @@ pub mod action {
     pub const PAY_PERIOD_REOPENED: &str = "pay_period.reopened";
     /// A close read whole: everybody's money in the period, frozen and now.
     pub const PAY_PERIOD_VIEWED: &str = "pay_period.viewed";
+    /// The finance privilege given to somebody: from here on they read and
+    /// write everybody's money (ADR 0033). `details.recovery` says an
+    /// administrator gave it because nobody active held it; an entry with no
+    /// actor is the 0.36 upgrade, which gave it to every active administrator.
+    pub const FINANCE_GRANTED: &str = "finance.granted";
+    /// The finance privilege withdrawn from somebody.
+    pub const FINANCE_WITHDRAWN: &str = "finance.withdrawn";
     pub const DEMO_SEEDED: &str = "demo.seeded";
 }
 

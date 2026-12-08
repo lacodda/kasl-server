@@ -16,6 +16,12 @@ export interface Identity {
   email: string
   display_name: string
   role: UserRole
+  /**
+   * Whether they hold the finance privilege: everybody's pay, beside whatever
+   * the role gives. No role implies it, the administrator's included
+   * (ADR 0033).
+   */
+  finance: boolean
 }
 
 export type PrivacyLevel = 'full' | 'moderate' | 'coarse'
@@ -31,6 +37,11 @@ export interface PrivacyManifest {
   stored: StoredItem[]
   never_collected: string[]
   visible_to: string[]
+  /**
+   * Who can read everybody's pay, by name: the holders of the finance
+   * privilege (ADR 0033). Empty rather than absent when nobody holds it.
+   */
+  pay_visible_to: string[]
   retention: string
   on_change: string
   updated_at: string | null

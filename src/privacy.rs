@@ -125,6 +125,11 @@ pub struct Manifest {
     pub never_collected: Vec<&'static str>,
     /// Who can see a given person's data.
     pub visible_to: Vec<&'static str>,
+    /// Who can read everybody's pay: the people holding the finance
+    /// privilege, by name (ADR 0033). Named rather than described, because
+    /// "people given access to pay" is a promise only a list can keep - and
+    /// always present, so an empty list says nobody, not "not stated".
+    pub pay_visible_to: Vec<String>,
     /// What leaves this server on its own, and where to. Always present, and
     /// empty when nothing does - an absent list and an empty one would read
     /// the same, and only one of them is a promise (ADR 0019).
@@ -351,16 +356,18 @@ fn stored_at(level: PrivacyLevel) -> Vec<Stored> {
         detail: "what this server has told you - an alert about you, a note on one of your days, a day approved or returned, a machine added to or removed from your account, a change to this page - and how far you have read; readable by you alone",
     });
 
-    // Listed at every level, like the notes: an administrator types the terms
-    // in, the agent sends nothing of them, and the level does not govern
-    // them. Worded with who reads them - and who does not - because the
-    // manager who sees a person's days does not see their pay (ADR 0027).
+    // Listed at every level, like the notes: somebody with access to pay
+    // types the terms in, the agent sends nothing of them, and the level does
+    // not govern them. Worded with who reads them - and who does not -
+    // because neither the manager who sees a person's days nor the
+    // administrator who runs the server sees their pay for being either
+    // (ADR 0027, 0033).
     stored.push(Stored {
         what: "pay terms",
         detail: PAY_TERMS,
     });
 
-    // Typed in by an administrator, at every level, like the terms. The share
+    // Typed in by an administrator, at every level. The share
     // is what the norm every screen shows is made of, so whoever sees the
     // days reads it too (ADR 0030).
     stored.push(Stored {
@@ -398,17 +405,17 @@ fn stored_at(level: PrivacyLevel) -> Vec<Stored> {
 const EMPLOYMENT: &str = "when you were taken on, the share of a full day you owe from which date, and the day you left if you have, with every earlier version kept and any note on it; your norm on every date is worked out from it; readable by you, by administrators and by the manager of your department";
 
 /// Piecework, as the manifest names it.
-const PIECEWORK: &str = "the units of work an administrator entered for you - how many, of what kind, on which date, and the number of the kasl task they were done under - with every correction kept, and what each kind of unit pays from which date; what they earned is worked out from these whenever it is read, and not stored until its pay period is closed; readable by you and by administrators, not by the manager of your department";
+const PIECEWORK: &str = "the units of work entered for you by someone with access to pay - how many, of what kind, on which date, and the number of the kasl task they were done under - with every correction kept, and what each kind of unit pays from which date; what they earned is worked out from these whenever it is read, and not stored until its pay period is closed; readable by you and by the people given access to pay, each named here - not by an administrator or the manager of your department for being one";
 
 /// Bonuses and deductions, as the manifest names them.
-const ADJUSTMENTS: &str = "the bonuses and deductions an administrator recorded for you - the amount, the currency, the date it counts on and the reason they gave - with every correction kept; readable by you and by administrators, not by the manager of your department";
+const ADJUSTMENTS: &str = "the bonuses and deductions recorded for you by someone with access to pay - the amount, the currency, the date it counts on and the reason they gave - with every correction kept; readable by you and by the people given access to pay, each named here - not by an administrator or the manager of your department for being one";
 
 /// Closed pay periods, as the manifest names them.
-const CLOSED_PERIODS: &str = "what your days, piecework, bonuses and deductions came to in each pay period that has been closed, date by date and entry by entry, kept as it stood at the close so that nothing arriving later changes it - and kept when a period is reopened, beside what it was closed with again; readable by you and by administrators, not by the manager of your department";
+const CLOSED_PERIODS: &str = "what your days, piecework, bonuses and deductions came to in each pay period that has been closed, date by date and entry by entry, kept as it stood at the close so that nothing arriving later changes it - and kept when a period is reopened, beside what it was closed with again; readable by you and by the people given access to pay, each named here - not by an administrator or the manager of your department for being one";
 
 /// The pay terms, as the manifest names them. A constant so the test that
 /// holds the manifest to the access rule reads the same words.
-const PAY_TERMS: &str = "how you are paid - by the hour, by the day or by the month - at what rate, in which currency, from which date and what overtime pays, with every earlier version kept and any note on it; what your hours earned under them is worked out from these and your days whenever it is read, and not stored until its pay period is closed; readable by you and by administrators, not by the manager of your department";
+const PAY_TERMS: &str = "how you are paid - by the hour, by the day or by the month - at what rate, in which currency, from which date and what overtime pays, with every earlier version kept and any note on it; what your hours earned under them is worked out from these and your days whenever it is read, and not stored until its pay period is closed; readable by you and by the people given access to pay, each named here - not by an administrator or the manager of your department for being one";
 
 /// Things the server has no column for. Absence is not reassuring on its own.
 const NEVER_COLLECTED: [&str; 7] = [
@@ -448,8 +455,9 @@ pub fn manifest(level: PrivacyLevel, updated_at: Option<DateTime<Utc>>, webhooks
             "administrators of this installation",
         ],
         sent_elsewhere: sent_elsewhere(webhooks),
-        // Read from the database, not the configuration: filled in by
-        // `current`, which has a pool to read it with.
+        // Both read from the database, not the configuration: filled in by
+        // `current`, which has a pool to read them with.
+        pay_visible_to: Vec::new(),
         read_elsewhere: Vec::new(),
         retention: "Kept for as long as the installation keeps it: there is no automatic deletion. A deactivated account keeps its history rather than losing it.",
         on_change: "Changing this setting affects what arrives from now on. Narrowing it does not erase what is already stored, and widening it does not bring back what was dropped.",
@@ -482,8 +490,32 @@ async fn current(state: &AppState) -> Result<Manifest, ApiError> {
         .fetch_one(&state.pool)
         .await?;
     let mut manifest = manifest(row.0, Some(row.1), &state.webhooks);
+    manifest.pay_visible_to = pay_visible_to(&state.pool).await?;
     manifest.read_elsewhere = read_elsewhere(&state.pool).await?;
     Ok(manifest)
+}
+
+/// The people who can read everybody's pay, as the manifest names them.
+///
+/// Active holders only: a deactivated account reads nothing. The role is
+/// said beside a name because it is the question a reader brings - "is that
+/// my manager?" - and the answer is that the privilege, not the role, is why
+/// they are on the list.
+async fn pay_visible_to(pool: &sqlx::PgPool) -> Result<Vec<String>, ApiError> {
+    let rows: Vec<(String, crate::model::UserRole)> =
+        sqlx::query_as("SELECT display_name, role FROM users WHERE finance AND active ORDER BY display_name, email")
+            .fetch_all(pool)
+            .await?;
+    Ok(rows.into_iter().map(|(name, role)| pay_reader(&name, role)).collect())
+}
+
+/// One holder of the privilege, in the employee's words.
+fn pay_reader(name: &str, role: crate::model::UserRole) -> String {
+    match role {
+        crate::model::UserRole::Admin => format!("{name}, an administrator"),
+        crate::model::UserRole::Manager => format!("{name}, a manager"),
+        crate::model::UserRole::Employee => name.to_string(),
+    }
 }
 
 /// Sets the level. Administrators only, and recorded.
@@ -630,12 +662,25 @@ mod tests {
         }
     }
 
+    /// What every line about money says of its readers: neither role reads it
+    /// for being that role (ADR 0033).
+    const NOT_FOR_THE_ROLE: &str = "given access to pay, each named here - not by an administrator or the manager of your department";
+
+    #[test]
+    fn a_holder_of_the_pay_is_named_with_the_role_they_hold_beside_it() {
+        use crate::model::UserRole;
+        assert_eq!(pay_reader("Ana Lindqvist", UserRole::Employee), "Ana Lindqvist");
+        assert_eq!(pay_reader("Sam Whitfield", UserRole::Admin), "Sam Whitfield, an administrator");
+        assert_eq!(pay_reader("Priya Raman", UserRole::Manager), "Priya Raman, a manager");
+    }
+
     #[test]
     fn every_level_names_the_pay_terms_and_who_reads_them() {
         // Money is not governed by the level, and a manifest that named the
         // days but not the pay would describe a quieter server than this one.
-        // The manager is named as a reader of the days and not of the pay, so
-        // the line has to say so rather than leave it to `visible_to`.
+        // The manager and the administrator are named as readers of the days
+        // and not of the pay, so the line has to say so rather than leave it
+        // to `visible_to`.
         for level in [PrivacyLevel::Full, PrivacyLevel::Moderate, PrivacyLevel::Coarse] {
             let manifest = manifest(level, None, &Webhooks::default());
             let terms = manifest
@@ -643,7 +688,7 @@ mod tests {
                 .iter()
                 .find(|s| s.what == "pay terms")
                 .unwrap_or_else(|| panic!("{level:?} does not name the pay terms"));
-            assert!(terms.detail.contains("not by the manager"), "{}", terms.detail);
+            assert!(terms.detail.contains(NOT_FOR_THE_ROLE), "{}", terms.detail);
             assert!(terms.detail.contains("every earlier version"), "{}", terms.detail);
             assert!(terms.detail.contains("overtime"), "the rules are part of the terms: {}", terms.detail);
             assert!(
@@ -670,7 +715,7 @@ mod tests {
             };
             assert!(find("employment").contains("the day you left"), "{}", find("employment"));
             assert!(find("employment").contains("manager of your department"), "{}", find("employment"));
-            assert!(find("piecework").contains("not by the manager"), "{}", find("piecework"));
+            assert!(find("piecework").contains(NOT_FOR_THE_ROLE), "{}", find("piecework"));
             assert!(find("piecework").contains("every correction kept"), "{}", find("piecework"));
         }
     }
@@ -694,13 +739,9 @@ mod tests {
                 "{}",
                 find("bonuses and deductions")
             );
-            assert!(
-                find("bonuses and deductions").contains("not by the manager"),
-                "{}",
-                find("bonuses and deductions")
-            );
+            assert!(find("bonuses and deductions").contains(NOT_FOR_THE_ROLE), "{}", find("bonuses and deductions"));
             assert!(find("closed pay periods").contains("kept as it stood"), "{}", find("closed pay periods"));
-            assert!(find("closed pay periods").contains("not by the manager"), "{}", find("closed pay periods"));
+            assert!(find("closed pay periods").contains(NOT_FOR_THE_ROLE), "{}", find("closed pay periods"));
             assert!(find("pay terms").contains("until its pay period is closed"), "{}", find("pay terms"));
         }
     }

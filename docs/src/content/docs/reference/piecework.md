@@ -19,7 +19,7 @@ frozen with it then. The reasoning is in
 [ADR 0031](https://github.com/lacodda/kasl-server/blob/main/docs/adr/0031-salaries-and-piecework.md).
 
 kasl has no notion of a unit - a task carries a name, a comment and a
-percentage - so an administrator enters the units, and the task is what ties
+percentage - so whoever keeps the pay enters the units, and the task is what ties
 them to the tracker.
 
 ## Piece rates
@@ -38,7 +38,7 @@ $ curl -X POST -H "Cookie: kasl_session=..." -H "Content-Type: application/json"
 | `currency` | an ISO 4217 code |
 | `note` | why, up to 500 characters |
 
-Administrators only; answers `201` with all the person's rates. A rate
+[The finance privilege](/kasl-server/reference/access-to-pay/) only; answers `201` with all the person's rates. A rate
 starting on or before the last closed date of a
 [pay period](/kasl-server/reference/pay-periods/#what-a-closed-period-refuses)
 is refused with `409`. Each kind of
@@ -75,7 +75,7 @@ $ curl -X POST -H "Cookie: kasl_session=..." -H "Content-Type: application/json"
 | `note` | optional, up to 500 characters |
 | `corrects` | optional: the entry this one replaces |
 
-Administrators only; answers `201` with the entry. An entry dated in a closed
+[The finance privilege](/kasl-server/reference/access-to-pay/) only; answers `201` with the entry. An entry dated in a closed
 pay period is refused with `409`, and so is a correction of one: a unit dated
 there would count in no period at all. **The task's name is read
 from the task whenever it is shown**, never copied into the entry: a
@@ -124,10 +124,10 @@ each currency's total. An entry dated before any rate of its kind is
 | Who | What |
 | --- | --- |
 | the person | their own, at `GET /api/v1/me/piece-rates` and `GET /api/v1/me/piece-work` |
-| administrators | anybody's; and they record rates and enter work |
-| the manager of a department | nothing - they see the days, not the money (`403`) |
+| [the finance privilege](/kasl-server/reference/access-to-pay/) | anybody's; and they record rates and enter work |
+| the manager of a department, an administrator | nothing for the role alone (`403`) |
 
-An administrator reading somebody else's rates or work is recorded in
+A holder reading somebody else's rates or work is recorded in
 [the audit log](/kasl-server/reference/the-audit-log/) as `piece_rates.viewed`
 and `piece_work.viewed`; recording them is `piece_rate.recorded` and
 `piece_work.recorded`. None of them carries a rate or a quantity, which with

@@ -8,12 +8,14 @@ pay period only cuts the ribbon of dates into pieces. While a period is open,
 its money is worked out on every read, so a day uploaded late or a version
 back-dated changes it. **Closing** a period freezes it: each person's dates,
 pieces, bonuses and deductions are written down as they stand, and from then on
-every reader of the money - the person and the administrators alike - gets
+every reader of the money - the person and the holders of the pay alike - gets
 those. The reasoning is in
 [ADR 0032](https://github.com/lacodda/kasl-server/blob/main/docs/adr/0032-bonuses-deductions-and-closing-a-pay-period.md).
 
-Everything on this page is the administrators', until the finance privilege
-exists. A person sees which closed periods their own money reaches into in
+Everything on this page is for the holders of
+[the finance privilege](/kasl-server/reference/access-to-pay/): a close
+freezes everybody's money at once, which is why the privilege reaches the
+whole installation. A person sees which closed periods their own money reaches into in
 their accruals' `closed_periods`.
 
 ## The schedule

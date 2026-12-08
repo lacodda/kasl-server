@@ -180,15 +180,21 @@ pub fn router_with(pool: PgPool, config: &Config, recorder: Arc<metrics::Recorde
         // (ADR 0030). Read by whoever sees the person's days, written by an
         // administrator.
         .route("/users/{id}/employment", get(employment::of_user).post(employment::record))
+        // Who reads and writes other people's money: a privilege beside the
+        // role, given by those who hold it - or by an administrator when
+        // nobody active does - and the people its holders work from
+        // (ADR 0033).
+        .route("/users/{id}/finance", put(pay::access::set))
+        .route("/finance/people", get(pay::access::people))
         // How a person is paid: a history of versions, appended to and never
-        // rewritten. Administrators only until the finance privilege exists -
-        // a department's manager sees the days, not the money (ADR 0027).
+        // rewritten. The finance privilege's - a department's manager sees the
+        // days, not the money (ADR 0027), and an administrator runs the
+        // installation, not the payroll (ADR 0033).
         .route("/users/{id}/pay-terms", get(pay::terms::of_user).post(pay::terms::record))
         .route("/users/{id}/accruals", get(pay::accrual::of_user))
         // Piecework, a layer over the basis: what each kind of unit pays,
-        // version by version, and the units done - entered by an
-        // administrator, corrected by a later entry, never rewritten
-        // (ADR 0031).
+        // version by version, and the units done - entered by whoever keeps
+        // the pay, corrected by a later entry, never rewritten (ADR 0031).
         .route("/users/{id}/piece-rates", get(pay::piece::rates_of_user).post(pay::piece::record_rate))
         .route("/users/{id}/piece-work", get(pay::piece::work_of_user).post(pay::piece::record_entry))
         // One-off bonuses and deductions, the other layer: each with a reason,
@@ -196,7 +202,8 @@ pub fn router_with(pool: PgPool, config: &Config, recorder: Arc<metrics::Recorde
         .route("/users/{id}/adjustments", get(pay::adjustment::of_user).post(pay::adjustment::record))
         // Pay periods: the schedule that cuts the dates, the ribbon of
         // periods, and the close that freezes one - for the whole team at
-        // once, so an administrator's (ADR 0032).
+        // once, which is why the finance privilege reaches everybody
+        // (ADR 0032, 0033).
         .route("/pay-periods", get(pay::period::list))
         .route("/pay-periods/schedule", get(pay::period::show_schedule).put(pay::period::put_schedule))
         .route("/pay-periods/close", post(pay::period::close))

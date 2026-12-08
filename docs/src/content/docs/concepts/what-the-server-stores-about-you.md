@@ -20,10 +20,11 @@ $ curl -H "Authorization: Bearer $KASL_TOKEN" http://127.0.0.1:8080/api/v1/priva
            {"what":"notes on your days","detail":"what a manager wrote on one of your days, who wrote it and when - ..."},
            {"what":"reports","detail":"each day you report as finished, with the hours as they stood when you reported it, ..."},
            {"what":"notifications","detail":"what this server has told you - ... - and how far you have read; readable by you alone"},
-           {"what":"pay terms","detail":"how you are paid - by the hour, by the day or by the month - at what rate, ...; readable by you and by administrators, not by the manager of your department"}],
+           {"what":"pay terms","detail":"how you are paid - by the hour, by the day or by the month - at what rate, ...; readable by you and by the people given access to pay, each named here - not by an administrator or the manager of your department for being one"}],
  "never_collected":["keystrokes or what you type","window titles","which applications you run",
                     "screenshots or camera images","web pages you visit","file names or paths","your location"],
  "visible_to":["you, in your own account","the manager of your department","administrators of this installation"],
+ "pay_visible_to":["Ana Lindqvist"],
  "sent_elsewhere":[{"to":"a Slack channel (team)","about":"everyone",
                     "what":["alerts about you as they are raised and cleared: your name, your department, and the figure behind each one - ...",
                             "the name of whoever answered an alert about you"]}],
@@ -77,23 +78,30 @@ time it arrives, never accumulated into a record of when you were at your desk.
 It is named in the manifest at every level, because a manifest that listed only
 days would describe a quieter server than the one running.
 
-So are [pay terms](/kasl-server/reference/pay-terms/): an administrator types
-them in, the agent sends nothing of them, and the level does not govern them.
-The line naming them says who reads them, because it is not the same people as
-for the days - you and the administrators, and not the manager of your
-department, who sees your hours but not your pay. [Piecework](/kasl-server/reference/piecework/)
-is the same: the units an administrator entered for you and what each kind
-pays, read by you and the administrators. An entry names the kasl task the
-work was done under by its number only, and the name is read from the task -
-so under `coarse`, where tasks are not stored, no name is either.
-[Bonuses and deductions](/kasl-server/reference/bonuses-and-deductions/) too:
-each with the reason the administrator gave, which you read beside the amount.
+So are [pay terms](/kasl-server/reference/pay-terms/): somebody with access
+to pay types them in, the agent sends nothing of them, and the level does not
+govern them. The line naming them says who reads them, because it is not the
+same people as for the days - you and the people given
+[access to pay](/kasl-server/reference/access-to-pay/), and not the manager of
+your department, who sees your hours but not your pay, nor an administrator
+for running the server. [Piecework](/kasl-server/reference/piecework/) is the
+same: the units entered for you and what each kind pays. An entry names the
+kasl task the work was done under by its number only, and the name is read
+from the task - so under `coarse`, where tasks are not stored, no name is
+either. [Bonuses and deductions](/kasl-server/reference/bonuses-and-deductions/)
+too: each with the reason given for it, which you read beside the amount.
+
+Who those people are is not left to a description: `pay_visible_to` names
+every one of them, with their role beside the name when they have one that
+might be mistaken for the reason - "Sam Whitfield, an administrator". An empty
+list means nobody but you reads your pay.
 
 What your hours earned is worked out whenever it is read, and stored only once
 its [pay period is closed](/kasl-server/reference/pay-periods/): then it is
 kept as it stood at the close - every date with its lines, every piece, every
 bonus and deduction - so that the money already paid does not move. That is a
-line of its own in the manifest, read by you and the administrators.
+line of its own in the manifest, read by you and the people with access to
+pay.
 
 Your [employment](/kasl-server/reference/employment/) - the share of a full day
 you owe from which date, and the day you left - is typed in by an

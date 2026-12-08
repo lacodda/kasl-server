@@ -433,3 +433,55 @@ async fn every_setting_and_every_counter_comes_back() {
     second.close().await;
     server.close().await;
 }
+
+#[tokio::test]
+async fn a_backup_taken_before_a_column_existed_restores_with_its_default() {
+    let Some(server) = TestServer::start().await else { return };
+    server.add_admin("boss@example.test", "correct horse").await;
+    server.grant_finance("boss@example.test").await;
+    let file = dump(&server).await;
+
+    // The finance privilege comes back with the people who held it.
+    let Some(fresh) = TestDb::create().await else { return };
+    kasl_server::backup::load(&fresh.pool, schema_version(), file.as_slice())
+        .await
+        .expect("the restore should succeed");
+    let holders: Vec<String> = sqlx::query_scalar("SELECT email FROM users WHERE finance")
+        .fetch_all(&fresh.pool)
+        .await
+        .unwrap();
+    assert_eq!(holders, ["boss@example.test"]);
+    fresh.drop().await;
+
+    // A file written by 0.35 names no `finance` on anybody: it could not.
+    // Read as NULL, the column's NOT NULL refused every person in it, and a
+    // perfectly good older backup restored nothing. Absent now means the
+    // column's default, as for a new row.
+    let older: String = String::from_utf8(file)
+        .unwrap()
+        .lines()
+        .map(|line| {
+            let mut value: Value = serde_json::from_str(line).unwrap();
+            if value["table"] == "users" {
+                for row in value["rows"].as_array_mut().unwrap() {
+                    row.as_object_mut().unwrap().remove("finance");
+                }
+            }
+            format!("{value}\n")
+        })
+        .collect();
+    assert!(!older.contains("\"finance\""), "the fixture is the older shape");
+    let Some(fresh) = TestDb::create().await else { return };
+    kasl_server::backup::load(&fresh.pool, schema_version(), older.as_bytes())
+        .await
+        .expect("a backup from before the column restores");
+    let people: i64 = sqlx::query_scalar("SELECT count(*) FROM users").fetch_one(&fresh.pool).await.unwrap();
+    let holders: i64 = sqlx::query_scalar("SELECT count(*) FROM users WHERE finance")
+        .fetch_one(&fresh.pool)
+        .await
+        .unwrap();
+    assert_eq!((people, holders), (2, 0), "everybody back, holding what a new account holds");
+    fresh.drop().await;
+
+    server.close().await;
+}

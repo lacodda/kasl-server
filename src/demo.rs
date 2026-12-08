@@ -152,12 +152,14 @@ struct Person {
     last: &'static str,
     role: UserRole,
     /// `None` for the administrator, who runs the installation rather than
-    /// belonging to a department.
+    /// belonging to a department, and for the bookkeeper, who keeps its pay
+    /// from outside it.
     department: Option<&'static str>,
     /// UTC offset in minutes. A distributed team, so the dashboard shows what
     /// it looks like when "09:00" means five different instants.
     offset_minutes: i32,
-    /// `None` for someone who has no agent at all.
+    /// `None` for someone who has no agent at all: the administrator and the
+    /// bookkeeper, whom nobody tracks.
     pattern: Option<Pattern>,
 }
 
@@ -202,8 +204,9 @@ const DEPARTMENTS: [Department; 3] = [
     },
 ];
 
-/// The team. Order matters for the generator's seeds and for nothing else.
-const TEAM: [Person; 12] = [
+/// The team. Order matters for the generator's seeds and for nothing else -
+/// which is why a newcomer joins at the end.
+const TEAM: [Person; 13] = [
     Person {
         first: "Sam",
         last: "Whitfield",
@@ -300,7 +303,24 @@ const TEAM: [Person; 12] = [
         offset_minutes: 60,
         pattern: Some(Pattern::Never),
     },
+    // The bookkeeper from outside the company: an employee by role, in no
+    // department and with no agent, holding the one thing the role does not
+    // give - the pay (ADR 0033). The administrator beside her does not hold
+    // it, which is the point the demo makes.
+    Person {
+        first: "Ana",
+        last: "Lindqvist",
+        role: UserRole::Employee,
+        department: None,
+        offset_minutes: 60,
+        pattern: None,
+    },
 ];
+
+/// Who keeps the demo's pay: the one holder of the finance privilege. Every
+/// version of the terms, piece rate, piece of work, bonus and close is
+/// recorded as hers, as a real installation's would be.
+const BOOKKEEPER: &str = "ana.lindqvist";
 
 /// What each department's people log their days against.
 fn task_pool(department: &str) -> &'static [&'static str] {
@@ -554,8 +574,9 @@ fn demo_pay() -> Vec<DemoTerms> {
                 ..OvertimeWire::default()
             },
         ),
-        // Jonas, Hana and the administrator have no terms: worked time with
-        // nothing in force is said as such, not priced at zero.
+        // Jonas, Hana, the administrator and the bookkeeper have no terms:
+        // worked time with nothing in force is said as such, not priced at
+        // zero.
     ]
 }
 
@@ -719,14 +740,15 @@ pub async fn seed(pool: &PgPool, now: DateTime<Utc>) -> Result<Seeded> {
     let mut user_ids = Vec::with_capacity(TEAM.len());
     for person in &TEAM {
         let id: Uuid = sqlx::query_scalar(
-            "INSERT INTO users (email, display_name, role, password_hash, active, department_id)
-             VALUES ($1, $2, $3, $4, true, $5) RETURNING id",
+            "INSERT INTO users (email, display_name, role, password_hash, active, department_id, finance)
+             VALUES ($1, $2, $3, $4, true, $5, $6) RETURNING id",
         )
         .bind(person.email())
         .bind(person.display_name())
         .bind(person.role)
         .bind(&password_hash)
         .bind(person.department.and_then(department_id))
+        .bind(person.email().starts_with(&format!("{BOOKKEEPER}@")))
         .fetch_one(&mut *tx)
         .await
         .with_context(|| format!("failed to create the account for {}", person.display_name()))?;
@@ -750,6 +772,11 @@ pub async fn seed(pool: &PgPool, now: DateTime<Utc>) -> Result<Seeded> {
         .position(|person| person.role == UserRole::Admin)
         .map(|index| user_ids[index])
         .expect("the team has an administrator");
+    let bookkeeper = TEAM
+        .iter()
+        .position(|person| person.email().starts_with(&format!("{BOOKKEEPER}@")))
+        .map(|index| user_ids[index])
+        .expect("the team has a bookkeeper");
     let seed_monday = now.date_naive() - Duration::days(i64::from(now.date_naive().weekday().num_days_from_monday()));
 
     // The one share that is not a full day: why one row on the dashboard is
@@ -772,8 +799,8 @@ pub async fn seed(pool: &PgPool, now: DateTime<Utc>) -> Result<Seeded> {
         seeded.employment += 1;
     }
 
-    // The team's pay, recorded by the administrator through the same insert
-    // an administrator's own version goes through.
+    // The team's pay, recorded by the bookkeeper through the same insert her
+    // own version goes through.
     for demo in demo_pay() {
         let person = TEAM
             .iter()
@@ -785,7 +812,7 @@ pub async fn seed(pool: &PgPool, now: DateTime<Utc>) -> Result<Seeded> {
         let version = version
             .check()
             .map_err(|error| anyhow::anyhow!("the demo's pay for {}: {error}", demo.person))?;
-        terms::write(&mut *tx, person, &version, administrator).await?;
+        terms::write(&mut *tx, person, &version, bookkeeper).await?;
         seeded.pay_terms += 1;
     }
 
@@ -882,7 +909,7 @@ pub async fn seed(pool: &PgPool, now: DateTime<Utc>) -> Result<Seeded> {
     // The rate from before the eight weeks of history, like the terms, so
     // every entry over it is priced.
     let rated_from = seed_monday - Duration::weeks(WEEKS + 1);
-    seeded.piece_work += seed_piecework(pool, member(PIECEWORKER), administrator, rated_from).await?;
+    seeded.piece_work += seed_piecework(pool, member(PIECEWORKER), bookkeeper, rated_from).await?;
 
     // Pay periods over the history, and money by hand in them; then every
     // period that has ended is closed but the last, so a visitor finds
@@ -893,7 +920,7 @@ pub async fn seed(pool: &PgPool, now: DateTime<Utc>) -> Result<Seeded> {
         .bind(books.from)
         .execute(pool)
         .await?;
-    seeded.adjustments += seed_adjustments(pool, &member, administrator, &books).await?;
+    seeded.adjustments += seed_adjustments(pool, &member, bookkeeper, &books).await?;
     while let Some(next) = period::next_to_close(pool)
         .await
         .map_err(|error| anyhow::anyhow!("the demo's pay periods: {error}"))?
@@ -901,7 +928,7 @@ pub async fn seed(pool: &PgPool, now: DateTime<Utc>) -> Result<Seeded> {
         if next.ends_on > books.closed_through {
             break;
         }
-        period::close_next(pool, administrator, next, today)
+        period::close_next(pool, bookkeeper, next, today)
             .await
             .map_err(|error| anyhow::anyhow!("closing the demo's pay period from {}: {error}", next.starts_on))?;
         seeded.closed_periods += 1;
@@ -922,6 +949,18 @@ pub async fn seed(pool: &PgPool, now: DateTime<Utc>) -> Result<Seeded> {
         };
         seeded.reports += seed_reports(pool, member(prefix), reviewer, today, prefix == REPORTERS[0], filing).await?;
     }
+
+    // How she came to hold it, as the log of a real installation would say:
+    // given by the administrator, because nobody held it yet - the one change
+    // of the privilege an administrator may make (ADR 0033).
+    audit::Entry::new(audit::action::FINANCE_GRANTED)
+        .by(administrator)
+        .by_email(TEAM.iter().find(|person| person.role == UserRole::Admin).map(Person::email).unwrap_or_default())
+        .on(bookkeeper)
+        .labelled(format!("{BOOKKEEPER}@{DOMAIN}"))
+        .with(serde_json::json!({ "recovery": true }))
+        .record(pool)
+        .await;
 
     audit::Entry::new(audit::action::DEMO_SEEDED)
         .with(serde_json::json!({
@@ -981,11 +1020,11 @@ impl PayBooks {
 /// Who gets a bonus on the demo: the employee a visitor signs in as.
 const BONUS_TO: &str = "tomas.verhoeven";
 
-/// Writes the demo's bonuses and deductions, through the insert an
-/// administrator's own goes through: a bonus in the last closed period, typed
+/// Writes the demo's bonuses and deductions, through the insert a holder of
+/// the pay goes through: a bonus in the last closed period, typed
 /// wrong and corrected, so its figures carry it frozen and its history shows
 /// the correction; and a deduction in the period left open.
-async fn seed_adjustments(pool: &PgPool, member: &impl Fn(&str) -> Uuid, administrator: Uuid, books: &PayBooks) -> Result<usize> {
+async fn seed_adjustments(pool: &PgPool, member: &impl Fn(&str) -> Uuid, bookkeeper: Uuid, books: &PayBooks) -> Result<usize> {
     let mut tx = pool.begin().await?;
     let typo = adjustment::CheckedEntry {
         date: books.in_closed,
@@ -995,14 +1034,14 @@ async fn seed_adjustments(pool: &PgPool, member: &impl Fn(&str) -> Uuid, adminis
         note: "Release bonus".to_string(),
         corrects: None,
     };
-    let id = adjustment::write(&mut *tx, member(BONUS_TO), &typo, administrator).await?;
+    let id = adjustment::write(&mut *tx, member(BONUS_TO), &typo, bookkeeper).await?;
     let corrected = adjustment::CheckedEntry {
         amount: Decimal::from(250),
         note: "Release bonus: two hundred and fifty, not twenty-five".to_string(),
         corrects: Some(id),
         ..typo
     };
-    adjustment::write(&mut *tx, member(BONUS_TO), &corrected, administrator).await?;
+    adjustment::write(&mut *tx, member(BONUS_TO), &corrected, bookkeeper).await?;
     let advance = adjustment::CheckedEntry {
         date: books.in_open,
         kind: adjustment::Kind::Deduction,
@@ -1011,7 +1050,7 @@ async fn seed_adjustments(pool: &PgPool, member: &impl Fn(&str) -> Uuid, adminis
         note: "Advance paid at the start of the period".to_string(),
         corrects: None,
     };
-    adjustment::write(&mut *tx, member(PIECEWORKER), &advance, administrator).await?;
+    adjustment::write(&mut *tx, member(PIECEWORKER), &advance, bookkeeper).await?;
     tx.commit().await?;
     Ok(3)
 }
@@ -1030,8 +1069,8 @@ const PIECE_ENTRIES: i64 = 6;
 
 /// Writes the piecework of [`PIECEWORKER`]: a rate from the hire, and an entry
 /// on the day each of his newest finished tasks was finished, tied to it - the
-/// first of them corrected, as an administrator who typed one too few would.
-async fn seed_piecework(pool: &PgPool, person: Uuid, administrator: Uuid, rated_from: chrono::NaiveDate) -> Result<usize> {
+/// first of them corrected, as a bookkeeper who typed one too few would.
+async fn seed_piecework(pool: &PgPool, person: Uuid, bookkeeper: Uuid, rated_from: chrono::NaiveDate) -> Result<usize> {
     let mut tx = pool.begin().await?;
     let rate = piece::CheckedRate {
         unit: PIECE_UNIT.to_string(),
@@ -1040,7 +1079,7 @@ async fn seed_piecework(pool: &PgPool, person: Uuid, administrator: Uuid, rated_
         currency: iso_currency::Currency::EUR,
         note: Some("Agreed at hire".to_string()),
     };
-    piece::write_rate(&mut *tx, person, &rate, administrator).await?;
+    piece::write_rate(&mut *tx, person, &rate, bookkeeper).await?;
     let mut written = 1;
 
     // The date a chain first reached a hundred per cent is the day it was
@@ -1067,7 +1106,7 @@ async fn seed_piecework(pool: &PgPool, person: Uuid, administrator: Uuid, rated_
             note: None,
             corrects: None,
         };
-        let id = piece::write_entry(&mut *tx, person, &entry, administrator).await?;
+        let id = piece::write_entry(&mut *tx, person, &entry, bookkeeper).await?;
         written += 1;
         if first.is_none() {
             first = Some((id, entry));
@@ -1080,7 +1119,7 @@ async fn seed_piecework(pool: &PgPool, person: Uuid, administrator: Uuid, rated_
             corrects: Some(id),
             ..entry
         };
-        piece::write_entry(&mut *tx, person, &correction, administrator).await?;
+        piece::write_entry(&mut *tx, person, &correction, bookkeeper).await?;
         written += 1;
     }
     tx.commit().await?;
@@ -1332,7 +1371,7 @@ pub async fn reseed(pool: &PgPool, now: DateTime<Utc>) -> Result<Seeded> {
     // agents, workdays, pauses, tasks, alerts, notes and notices; the rest are
     // named because nothing points at them from `users`.
     let mut tx = pool.begin().await?;
-    // Closes go with the administrator who made them, through the cascade.
+    // Closes go with the bookkeeper who made them, through the cascade.
     sqlx::query("DELETE FROM users").execute(&mut *tx).await?;
     sqlx::query("DELETE FROM departments").execute(&mut *tx).await?;
     sqlx::query("DELETE FROM calendar_days").execute(&mut *tx).await?;
@@ -1786,6 +1825,19 @@ mod tests {
         }
         assert_eq!(showcase().len(), 3, "one account of each role to try");
         assert_eq!(showcase()[0].role, UserRole::Manager, "the manager's dashboard is what the demo is for");
+    }
+
+    #[test]
+    fn the_pay_is_kept_by_somebody_the_role_does_not_explain() {
+        // The privilege apart from the role is what the demo shows of it: an
+        // employee by role keeps the pay, and the administrator does not.
+        let keeper = TEAM
+            .iter()
+            .find(|person| person.email().starts_with(&format!("{BOOKKEEPER}@")))
+            .expect("the bookkeeper is in the team");
+        assert_eq!(keeper.role, UserRole::Employee);
+        assert!(keeper.department.is_none(), "she keeps the pay from outside the departments");
+        assert!(keeper.pattern.is_none(), "and nobody tracks her");
     }
 
     #[test]

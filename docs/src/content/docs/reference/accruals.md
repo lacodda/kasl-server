@@ -207,11 +207,11 @@ have changed.
 | Who | What |
 | --- | --- |
 | the person | their own, at `GET /api/v1/me/accruals` |
-| administrators | anybody's, at `GET /api/v1/users/{id}/accruals` |
-| the manager of a department | nothing - they see the days, not the money (`403`) |
+| [the finance privilege](/kasl-server/reference/access-to-pay/) | anybody's, at `GET /api/v1/users/{id}/accruals` |
+| the manager of a department, an administrator | nothing for the role alone (`403`) |
 | a [read token](/kasl-server/reference/the-bi-api/) | nothing |
 
-An administrator reading somebody else's accruals is recorded in
+A holder reading somebody else's accruals is recorded in
 [the audit log](/kasl-server/reference/the-audit-log/) as `accruals.viewed`,
 with the range and never an amount.
 
@@ -219,5 +219,3 @@ with the range and never an amount.
 
 - **Amounts in different currencies are never added**: `totals` has one entry
   per currency until exchange rates exist.
-- **A department's manager sees no money** until the finance privilege, the
-  next version of the finance module, says who may.

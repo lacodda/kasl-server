@@ -1,7 +1,8 @@
 //! Accruals: what the hours earned under the terms in force (ADR 0028).
 //!
 //! `GET /api/v1/me/accruals` for the person, and
-//! `GET /api/v1/users/{id}/accruals` for an administrator.
+//! `GET /api/v1/users/{id}/accruals` for whoever holds the finance privilege
+//! (ADR 0033).
 //!
 //! An accrual is derived, never stored, like the norm it reads: a function of
 //! the days worked, the norm each date owed and the version of the terms in
@@ -1001,22 +1002,22 @@ pub async fn mine(State(state): State<AppState>, user: CurrentUser, Query(range)
     Ok(Json(accruals_for(&state.pool, user.user_id, &range).await?))
 }
 
-/// Somebody's accruals. Administrators only, like their terms, until the
-/// finance privilege exists; reading another person's is recorded.
+/// Somebody's accruals. The finance privilege's, like their terms
+/// (ADR 0033); reading another person's is recorded.
 pub async fn of_user(
     State(state): State<AppState>,
     user: CurrentUser,
     Path(target): Path<Uuid>,
     Query(range): Query<Range>,
 ) -> Result<impl IntoResponse, ApiError> {
-    user.require_admin()?;
+    user.require_finance()?;
     validate_range(&range)?;
     let email = terms::email_of(&state.pool, target).await?;
     let accruals = accruals_for(&state.pool, target, &range).await?;
 
     if target != user.user_id {
         // The range, never the amounts: the log is read by administrators,
-        // and the finance privilege may separate the two (ADR 0027).
+        // who hold the money only if they were given it (ADR 0027, 0033).
         audit::Entry::new(audit::action::ACCRUALS_VIEWED)
             .by(user.user_id)
             .by_email(&user.email)

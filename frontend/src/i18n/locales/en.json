@@ -261,7 +261,10 @@
     "about": "About {{about}}",
     "readElsewhere": "Read from outside this server",
     "readNowhere": "No dashboard tool reads people's hours from here.",
-    "readBy": "With the access of {{by}} · about {{about}}"
+    "readBy": "With the access of {{by}} · about {{about}}",
+    "payVisibleTo": "Who can see your pay",
+    "payVisibleToHint": "Only these people read everybody's pay terms, accruals, bonuses and deductions - besides you, who read your own. Being an administrator or a manager does not give it.",
+    "payVisibleToNobody": "Nobody but you can read your pay."
   },
   "webhooks": {
     "title": "Webhooks",

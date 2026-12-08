@@ -1,7 +1,8 @@
 //! Piecework: units of work, and what each unit pays (ADR 0031).
 //!
 //! `GET` and `POST /api/v1/users/{id}/piece-rates` and
-//! `/api/v1/users/{id}/piece-work` for an administrator; `GET
+//! `/api/v1/users/{id}/piece-work` for whoever holds the finance privilege
+//! (ADR 0033); `GET
 //! /api/v1/me/piece-rates` and `/api/v1/me/piece-work` for the person.
 //!
 //! A layer on top of a person's basis, not a basis of its own (ADR 0027): a
@@ -14,8 +15,8 @@
 //!   before it at the old rate.
 //! * **Piece work** - units done, on a date, optionally under one of the
 //!   person's kasl tasks. kasl has no notion of a unit - a task carries a name
-//!   and a percentage - so an administrator enters the units, and the task is
-//!   what ties them to the tracker. A mistake is corrected by a later entry
+//!   and a percentage - so whoever keeps the pay enters the units, and the
+//!   task is what ties them to the tracker. A mistake is corrected by a later entry
 //!   that takes the corrected one's place; a quantity of nothing withdraws it.
 //!
 //! Each counted entry is priced on its own: its quantity times the rate in
@@ -237,10 +238,10 @@ pub async fn rate_history(pool: &PgPool, user_id: Uuid) -> Result<RateHistory, A
     Ok(RateHistory { user_id, as_of: today, units })
 }
 
-/// Somebody's piece rates. Administrators only, like their terms; reading
-/// another person's is recorded.
+/// Somebody's piece rates. The finance privilege's, like their terms;
+/// reading another person's is recorded.
 pub async fn rates_of_user(State(state): State<AppState>, user: CurrentUser, Path(target): Path<Uuid>) -> Result<impl IntoResponse, ApiError> {
-    user.require_admin()?;
+    user.require_finance()?;
     let email = email_of(&state.pool, target).await?;
     let history = rate_history(&state.pool, target).await?;
     if target != user.user_id {
@@ -260,14 +261,14 @@ pub async fn my_rates(State(state): State<AppState>, user: CurrentUser) -> Resul
     Ok(Json(rate_history(&state.pool, user.user_id).await?))
 }
 
-/// Records a version of somebody's piece rate. Administrators only.
+/// Records a version of somebody's piece rate. The finance privilege's.
 pub async fn record_rate(
     State(state): State<AppState>,
     user: CurrentUser,
     Path(target): Path<Uuid>,
     Json(input): Json<NewRate>,
 ) -> Result<impl IntoResponse, ApiError> {
-    user.require_admin()?;
+    user.require_finance()?;
     let rate = input.check()?;
     let email = email_of(&state.pool, target).await?;
 
@@ -565,15 +566,15 @@ async fn work_of(pool: &PgPool, user_id: Uuid, range: &Range) -> Result<Work, Ap
     })
 }
 
-/// Somebody's piecework. Administrators only; reading another person's is
-/// recorded with the range.
+/// Somebody's piecework. The finance privilege's; reading another person's
+/// is recorded with the range.
 pub async fn work_of_user(
     State(state): State<AppState>,
     user: CurrentUser,
     Path(target): Path<Uuid>,
     Query(range): Query<Range>,
 ) -> Result<impl IntoResponse, ApiError> {
-    user.require_admin()?;
+    user.require_finance()?;
     validate_range(&range)?;
     let email = email_of(&state.pool, target).await?;
     let work = work_of(&state.pool, target, &range).await?;
@@ -596,8 +597,8 @@ pub async fn my_work(State(state): State<AppState>, user: CurrentUser, Query(ran
     Ok(Json(work_of(&state.pool, user.user_id, &range).await?))
 }
 
-/// Records units of somebody's work, or corrects an entry. Administrators
-/// only.
+/// Records units of somebody's work, or corrects an entry. The finance
+/// privilege's.
 ///
 /// The unit must be one the person has a rate for - on some date, not
 /// necessarily this one: a rate recorded later prices it then, and a unit
@@ -610,7 +611,7 @@ pub async fn record_entry(
     Path(target): Path<Uuid>,
     Json(input): Json<NewEntry>,
 ) -> Result<impl IntoResponse, ApiError> {
-    user.require_admin()?;
+    user.require_finance()?;
     let entry = input.check()?;
     let email = email_of(&state.pool, target).await?;
 

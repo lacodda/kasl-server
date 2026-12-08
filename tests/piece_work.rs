@@ -22,6 +22,9 @@ const TASK_NAME: &str = "Translate the user manual";
 
 async fn admin_and_employee(server: &TestServer) -> (String, String) {
     server.add_admin(ADMIN.0, ADMIN.1).await;
+    // An administrator who also keeps the pay: the role reads the audit log,
+    // the privilege the money (ADR 0033).
+    server.grant_finance(ADMIN.0).await;
     let (status, cookie, _) = server.login(ADMIN.0, ADMIN.1).await;
     assert_eq!(status, StatusCode::OK, "the administrator should sign in");
     let employee: String = sqlx::query_scalar("SELECT id::text FROM users WHERE lower(email) = lower($1)")
@@ -335,7 +338,7 @@ async fn the_name_of_a_task_is_read_from_the_task_and_follows_the_privacy_level(
 }
 
 #[tokio::test]
-async fn piecework_is_read_by_the_person_and_administrators_and_the_log_names_no_amount() {
+async fn piecework_is_read_by_the_person_and_the_finance_privilege_and_the_log_names_no_amount() {
     let Some(server) = TestServer::start().await else { return };
     let (admin, employee) = admin_and_employee(&server).await;
     pages(&server, &admin, &employee).await;
@@ -357,7 +360,7 @@ async fn piecework_is_read_by_the_person_and_administrators_and_the_log_names_no
         format!("/api/v1/users/{employee}/piece-work?from=2026-10-01&to=2026-10-31"),
     ] {
         let (status, _) = server.get_with_cookie(&path, Some(&cookie)).await;
-        assert_eq!(status, StatusCode::FORBIDDEN, "{path}: the money is the administrators' and the person's");
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path}: the money is the finance privilege's and the person's");
     }
     let (status, _) = entry(&server, &cookie, &employee, json!({ "date": "2026-10-05", "unit": "page", "quantity": "100" })).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "nobody enters their own units");

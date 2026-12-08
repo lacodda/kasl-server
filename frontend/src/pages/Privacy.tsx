@@ -82,6 +82,26 @@ export function Privacy() {
         </ul>
       </Section>
 
+      {/* By name, because "the people given access to pay" that every line
+          about money mentions is a promise only a list keeps; and shown when
+          empty too, which says that nobody can read the pay (ADR 0033). */}
+      <Section title={t('privacy.payVisibleTo')}>
+        {manifest.pay_visible_to.length === 0 ? (
+          <p className="text-sm text-dim">{t('privacy.payVisibleToNobody')}</p>
+        ) : (
+          <>
+            <p className="mb-2 text-xs text-faint">{t('privacy.payVisibleToHint')}</p>
+            <ul className="space-y-1.5">
+              {manifest.pay_visible_to.map((person) => (
+                <li key={person} className="text-sm text-dim">
+                  {person}
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+      </Section>
+
       {/* Always shown, including when empty: "nothing leaves this server" is a
           statement the employee is owed, and a section that appears only when
           something does would make its absence say nothing (ADR 0019). */}

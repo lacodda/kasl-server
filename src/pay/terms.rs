@@ -1,6 +1,7 @@
 //! Pay terms: how a person is paid, version by version (ADR 0027).
 //!
-//! `GET` and `POST /api/v1/users/{id}/pay-terms` for an administrator, and
+//! `GET` and `POST /api/v1/users/{id}/pay-terms` for whoever holds the
+//! finance privilege (ADR 0033), and
 //! `GET /api/v1/me/pay-terms` for the person the terms are about.
 //!
 //! Terms are a history that only grows. A version names the first date it
@@ -258,7 +259,7 @@ impl NewVersion {
 /// Writes one version, and answers its id.
 ///
 /// The one insert into `pay_terms`, shared by the handler and the demo's seed
-/// so the demo carries the rows a real administrator leaves.
+/// so the demo carries the rows a real holder of the pay leaves.
 pub async fn write<'c, E>(executor: E, user_id: Uuid, version: &Checked, recorded_by: Uuid) -> Result<i64, sqlx::Error>
 where
     E: sqlx::PgExecutor<'c>,
@@ -349,14 +350,15 @@ pub(crate) async fn email_of(pool: &PgPool, user_id: Uuid) -> Result<String, Api
         .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "no such user"))
 }
 
-/// Somebody's terms. Administrators only, until the finance privilege exists;
-/// a department's manager sees the days, not the money (ADR 0027).
+/// Somebody's terms. Whoever holds the finance privilege, and no role by
+/// itself: a department's manager sees the days, not the money (ADR 0027),
+/// and an administrator runs the installation, not the payroll (ADR 0033).
 ///
 /// Reading another person's terms is recorded. Of everything this server will
 /// hold, money is the most sensitive, and "who looked at my pay" has to have
 /// an answer.
 pub async fn of_user(State(state): State<AppState>, user: CurrentUser, Path(target): Path<Uuid>) -> Result<impl IntoResponse, ApiError> {
-    user.require_admin()?;
+    user.require_finance()?;
     let email = email_of(&state.pool, target).await?;
     let history = history(&state.pool, target).await?;
 
@@ -381,7 +383,7 @@ pub async fn mine(State(state): State<AppState>, user: CurrentUser) -> Result<im
     Ok(Json(history(&state.pool, user.user_id).await?))
 }
 
-/// Records a version of somebody's terms. Administrators only.
+/// Records a version of somebody's terms. The finance privilege's.
 ///
 /// Answers `201` with the person's whole history, because recording one
 /// version can change the state of another: the version it corrects becomes
@@ -393,7 +395,7 @@ pub async fn record(
     Path(target): Path<Uuid>,
     Json(input): Json<NewVersion>,
 ) -> Result<impl IntoResponse, ApiError> {
-    user.require_admin()?;
+    user.require_finance()?;
     let version = input.check()?;
     let email = email_of(&state.pool, target).await?;
 
@@ -415,9 +417,9 @@ pub async fn record(
         .max();
 
     tracing::info!(user = %target, version = id, by = %user.user_id, "recorded pay terms");
-    // The fact, never the amount. The log is read by administrators, and the
-    // finance privilege may separate the two: a rate written here would be
-    // read around it (ADR 0027).
+    // The fact, never the amount. The log is read by administrators, who do
+    // not hold the money unless given it (ADR 0033): a rate written here
+    // would be read around it (ADR 0027).
     audit::Entry::new(audit::action::PAY_TERMS_RECORDED)
         .by(user.user_id)
         .by_email(&user.email)

@@ -35,6 +35,8 @@ pub struct Identity {
     pub email: String,
     pub display_name: String,
     pub role: UserRole,
+    /// Whether they may read and write other people's money (ADR 0033).
+    pub finance: bool,
 }
 
 /// An authenticated person, taken as a handler argument.
@@ -46,6 +48,8 @@ pub struct CurrentUser {
     pub session_id: Uuid,
     pub user_id: Uuid,
     pub role: UserRole,
+    /// The finance privilege, which no role implies (ADR 0033).
+    pub finance: bool,
     /// Carried so an audit entry can name who acted without a second query on
     /// every recorded action, and stay readable after a rename.
     pub email: String,
@@ -66,6 +70,7 @@ impl FromRequestParts<AppState> for CurrentUser {
             session_id: user.session_id,
             user_id: user.user_id,
             role: user.role,
+            finance: user.finance,
             email: user.email,
         })
     }
@@ -90,6 +95,21 @@ impl CurrentUser {
         }
         // Deliberately not "you are not an admin": whether a route exists is
         // not something a signed-in employee needs confirmed.
+        Err(ApiError::new(StatusCode::FORBIDDEN, "not allowed"))
+    }
+
+    /// Refuses anyone who does not hold the finance privilege.
+    ///
+    /// Asked by every route that reads or writes somebody else's money, and
+    /// by the pay periods. Not by the role: running the installation and
+    /// reading everybody's pay are different duties, and an administrator
+    /// holds the second only when it was given to them (ADR 0033).
+    pub fn require_finance(&self) -> Result<(), ApiError> {
+        if self.finance {
+            return Ok(());
+        }
+        // The same words as every other refusal: an administrator is told no
+        // more about a money route than an employee is.
         Err(ApiError::new(StatusCode::FORBIDDEN, "not allowed"))
     }
 }
@@ -188,6 +208,7 @@ pub async fn me(State(state): State<AppState>, user: CurrentUser) -> Result<impl
         email: user.email.clone(),
         display_name,
         role: user.role,
+        finance: user.finance,
     }))
 }
 
@@ -283,14 +304,32 @@ mod tests {
         assert!(!crate::session::verify_password("password", DUMMY_HASH));
     }
 
-    #[test]
-    fn only_an_admin_passes_the_admin_check() {
-        let user = |role| CurrentUser {
+    fn person(role: UserRole, finance: bool) -> CurrentUser {
+        CurrentUser {
             session_id: Uuid::nil(),
             user_id: Uuid::nil(),
             role,
+            finance,
             email: "someone@example.test".to_string(),
-        };
+        }
+    }
+
+    #[test]
+    fn only_the_privilege_passes_the_finance_check() {
+        // Every role with it passes, and none without it - the administrator
+        // above all, whose role used to be the whole of the check.
+        for role in [UserRole::Admin, UserRole::Manager, UserRole::Employee] {
+            assert!(person(role, true).require_finance().is_ok(), "{role:?} holding the privilege");
+            let refused = person(role, false).require_finance().unwrap_err();
+            assert_eq!(refused.to_string(), "not allowed", "{role:?} without it");
+        }
+    }
+
+    #[test]
+    fn only_an_admin_passes_the_admin_check() {
+        // The finance privilege gives nothing here: money is not the
+        // installation.
+        let user = |role| person(role, true);
         assert!(user(UserRole::Admin).require_admin().is_ok());
         assert!(user(UserRole::Manager).require_admin().is_err());
         assert!(user(UserRole::Employee).require_admin().is_err());

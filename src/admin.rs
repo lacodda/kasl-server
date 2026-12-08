@@ -47,6 +47,10 @@ pub struct UserRow {
     pub email: String,
     pub display_name: String,
     pub role: UserRole,
+    /// Whether they hold the finance privilege. Shown to whoever lists
+    /// people, because the privacy manifest names every holder to everyone
+    /// anyway: who may read the money is not a secret (ADR 0033).
+    pub finance: bool,
     pub active: bool,
     /// Whether they can sign in at all. Accounts created for an agent have no
     /// password, and the UI needs to show that rather than imply a login that
@@ -133,7 +137,7 @@ pub async fn list_users(State(state): State<AppState>, user: CurrentUser) -> Res
     // `AssertSqlSafe` because the only interpolation is `VISIBLE_USERS`, a
     // constant in this file; everything from the request is still bound.
     let users: Vec<UserRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT u.id, u.email, u.display_name, u.role, u.active,
+        "SELECT u.id, u.email, u.display_name, u.role, u.finance, u.active,
                 (u.password_hash IS NOT NULL) AS has_password,
                 (SELECT count(*) FROM agents a WHERE a.user_id = u.id AND a.revoked_at IS NULL) AS agents,
                 (SELECT max(a.last_seen_at) FROM agents a WHERE a.user_id = u.id) AS last_seen_at,
@@ -607,6 +611,7 @@ mod tests {
             session_id: Uuid::nil(),
             user_id: Uuid::nil(),
             role,
+            finance: false,
             email: "someone@example.test".to_string(),
         };
         assert!(require_manager_or_admin(&user(UserRole::Admin)).is_ok());

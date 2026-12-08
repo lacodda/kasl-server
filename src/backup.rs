@@ -245,8 +245,10 @@ pub async fn load(pool: &PgPool, schema_version: i64, input: impl BufRead) -> Re
         let chunk: Chunk = serde_json::from_str(&line).context("a line of the backup could not be read")?;
 
         summary.tables += 1;
+        let table = known_table(&chunk.table)?;
+        let columns = columns_of(&mut tx, table).await?;
         for row in &chunk.rows {
-            let held = insert(&mut tx, &chunk.table, row).await?;
+            let held = insert(&mut tx, table, &columns, row).await?;
             deferred.extend(held);
             summary.rows += 1;
         }
@@ -324,17 +326,28 @@ fn known_table(name: &str) -> Result<&'static str> {
         .with_context(|| format!("the backup names a table this server does not have: {name}"))
 }
 
+/// One value held back until the rest of the restore has caught up.
+type Deferred = (&'static str, &'static str, serde_json::Value, serde_json::Value);
+
+/// The columns of one of our tables, in the catalogue's order.
+async fn columns_of(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, table: &'static str) -> Result<Vec<String>> {
+    sqlx::query_scalar(
+        "SELECT column_name::text FROM information_schema.columns
+         WHERE table_schema = current_schema() AND table_name = $1
+         ORDER BY ordinal_position",
+    )
+    .bind(table)
+    .fetch_all(&mut **tx)
+    .await
+    .with_context(|| format!("failed to read the columns of {table}"))
+}
+
 /// Inserts one row given as a JSON object.
 ///
 /// `json_populate_record` turns the object back into a row of the table's own
 /// type, so the column list lives in the database rather than being repeated
-/// here for every table.
-/// One value held back until the rest of the restore has caught up.
-type Deferred = (&'static str, &'static str, serde_json::Value, serde_json::Value);
-
-async fn insert(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, table: &str, row: &serde_json::Value) -> Result<Vec<Deferred>> {
-    let table = known_table(table)?;
-
+/// here for every table. `columns` are the table's, read once per table.
+async fn insert(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, table: &'static str, columns: &[String], row: &serde_json::Value) -> Result<Vec<Deferred>> {
     // Take out the column that points into the cycle, if this table has one
     // and this row actually uses it. A null needs nothing held back.
     let mut held = Vec::new();
@@ -370,17 +383,9 @@ async fn insert(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, table: &str, row
         // NULL, and a perfectly good older file must restore to the default
         // rather than fail on a column it could not have known about. Every
         // setting is `NOT NULL`, so a null in the file never means "no value".
-        let columns: Vec<String> = sqlx::query_scalar(
-            "SELECT column_name::text FROM information_schema.columns
-             WHERE table_schema = current_schema() AND table_name = $1 AND column_name <> 'singleton'
-             ORDER BY ordinal_position",
-        )
-        .bind(SETTINGS)
-        .fetch_all(&mut **tx)
-        .await
-        .context("failed to read the settings' columns")?;
         let assignments: Vec<String> = columns
             .iter()
+            .filter(|column| *column != "singleton")
             .map(|column| {
                 let column = column.replace('"', "\"\"");
                 format!("\"{column}\" = coalesce((r).\"{column}\", {SETTINGS}.\"{column}\")")
@@ -402,8 +407,27 @@ async fn insert(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, table: &str, row
         return Ok(held);
     }
 
+    // Only the columns the file names. A backup taken before a column
+    // existed has no key for it, and `json_populate_record` reads an absent
+    // key as NULL - which a `NOT NULL` column refuses, failing a perfectly
+    // good older file over a column it could not have known about (the
+    // finance privilege in 0.36 was the first on `users`). Naming the columns
+    // present lets every other one take its default, as a new row would,
+    // and as the settings above take the value already there.
+    let present: Vec<String> = columns
+        .iter()
+        .filter(|column| row.get(column.as_str()).is_some())
+        .map(|column| format!("\"{}\"", column.replace('"', "\"\"")))
+        .collect();
+    if present.is_empty() {
+        bail!("a row of {table} in the backup names none of its columns");
+    }
+    let present = present.join(", ");
+
+    // `AssertSqlSafe`: the table is one of ours and the columns come from
+    // this schema's catalogue, quoted; the row is bound.
     sqlx::query(sqlx::AssertSqlSafe(format!(
-        "INSERT INTO {table} SELECT * FROM json_populate_record(NULL::{table}, $1::json)"
+        "INSERT INTO {table} ({present}) SELECT {present} FROM json_populate_record(NULL::{table}, $1::json)"
     )))
     .bind(row)
     .execute(&mut **tx)

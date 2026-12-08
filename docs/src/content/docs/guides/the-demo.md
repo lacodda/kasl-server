@@ -78,6 +78,17 @@ the history is closed but the last one that has ended - so
 the current one ([pay periods](/kasl-server/reference/pay-periods/)). The
 employee's bonus sits in a closed period, frozen with it.
 
+**The pay is kept by somebody the role does not explain.** Ana Lindqvist
+(`ana.lindqvist@example.com`, the same password) is the outside bookkeeper: an
+employee by role, in no department and with no agent, holding the
+[finance privilege](/kasl-server/reference/access-to-pay/). Every version of the
+terms, every piece and bonus and every close is recorded as hers. The
+administrator gave it to her when nobody held it and does not hold it himself:
+signed in as Sam, every route of everybody's money answers `403`, while the
+audit log still tells him that she read it. Everybody's privacy page names her
+as the one person who can see their pay. She is not among the accounts offered
+to try - nothing on screen is hers until the pay has screens of its own.
+
 **The team keeps reaching today.** The history is generated from the day it
 is seeded, and nothing moves it afterwards — so a stand left running for a
 fortnight would show a team that stopped working a fortnight ago, every row
@@ -97,7 +108,7 @@ field, it is born again.
 Regenerating loses whatever a visitor clicked — an alert they dismissed, a
 password they changed. On a demo that is not a loss.
 
-**The demo refuses a database that already holds accounts.** Twelve invented
+**The demo refuses a database that already holds accounts.** Thirteen invented
 people alongside a real team, with nothing to say which rows are which, is the
 one outcome worse than no demo — so a flag left in a file after a trial stops
 the server with a message rather than turning the installation into one. A

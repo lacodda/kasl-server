@@ -161,11 +161,11 @@ removed; the database refuses both, whatever a later handler might try.
 | Who | What |
 | --- | --- |
 | the person | their own, at `/me/pay-terms` |
-| administrators | anybody's, and record them |
-| the manager of a department | nothing - they see the days, not the money (`403`) |
+| [the finance privilege](/kasl-server/reference/access-to-pay/) | anybody's, and record them |
+| the manager of a department, an administrator | nothing for the role alone - they see the days or run the installation, not the money (`403`) |
 | a [read token](/kasl-server/reference/the-bi-api/) | nothing |
 
-An administrator reading somebody else's terms is recorded in
+A holder reading somebody else's terms is recorded in
 [the audit log](/kasl-server/reference/the-audit-log/) as `pay_terms.viewed`;
 recording a version is `pay_terms.recorded`. Neither entry carries the rate,
 nor what overtime pays - only whether the version has overtime rules.

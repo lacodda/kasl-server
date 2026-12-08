@@ -38,6 +38,11 @@ async fn signed_in(server: &TestServer, email: &str) -> String {
     cookie.expect("a successful login sets the session cookie")
 }
 
+/// The demo's keeper of the pay: an employee by role, holding the finance
+/// privilege (ADR 0033). Not among the accounts offered to try - nothing on
+/// screen is hers until the pay has screens.
+const BOOKKEEPER: &str = "ana.lindqvist@example.com";
+
 fn showcased(role: UserRole) -> String {
     demo::showcase()
         .into_iter()
@@ -53,7 +58,7 @@ async fn an_empty_database_becomes_the_demo_team() {
 
     let seeded = demo::seed(&db.pool, Utc::now()).await.unwrap();
     assert_eq!(seeded.departments, 3);
-    assert_eq!(seeded.people, 12);
+    assert_eq!(seeded.people, 13);
     // Eight weeks of weekdays for nine reporting people, minus the silent
     // one's last week and the odd sick day, is well over three hundred days.
     assert!(seeded.days > 300, "only {} days were written", seeded.days);
@@ -62,8 +67,12 @@ async fn an_empty_database_becomes_the_demo_team() {
 
     let server = TestServer::wrap(db);
     assert_eq!(server.count("departments").await, 3);
-    assert_eq!(server.count("users").await, 12);
-    assert_eq!(server.count("agents").await, 11, "everyone but the administrator has an agent");
+    assert_eq!(server.count("users").await, 13);
+    assert_eq!(
+        server.count("agents").await,
+        11,
+        "everyone but the administrator and the bookkeeper has an agent"
+    );
     assert!(server.count("pauses").await > seeded.days as i64, "every day has at least a lunch break");
     assert!(server.count("tasks").await > seeded.days as i64, "every day logs more than one task");
 
@@ -136,7 +145,7 @@ async fn a_demo_is_not_seeded_twice() {
 
     let error = demo::seed(&server.pool, Utc::now()).await.unwrap_err().to_string();
     assert!(error.contains("already holds the demo team"), "{error}");
-    assert_eq!(server.count("users").await, 12, "the second attempt must not add anybody");
+    assert_eq!(server.count("users").await, 13, "the second attempt must not add anybody");
 }
 
 #[tokio::test]
@@ -203,7 +212,7 @@ async fn every_state_the_dashboard_can_show_is_on_screen() {
     let (status, team) = server.get_with_cookie(&format!("/api/v1/team/days?{}", this_week()), Some(&cookie)).await;
     assert_eq!(status, StatusCode::OK, "{team}");
     let members = team["members"].as_array().unwrap();
-    assert_eq!(members.len(), 12, "the administrator sees everyone: {team}");
+    assert_eq!(members.len(), 13, "the administrator sees everyone: {team}");
 
     let find = |name: &str| {
         members
@@ -712,7 +721,7 @@ async fn a_demo_whose_history_stopped_is_generated_again() {
     // Regenerated for a "today" a fortnight from now.
     let later = now + Duration::days(16);
     let seeded = demo::reseed(&server.pool, later).await.expect("a demo should regenerate");
-    assert_eq!(seeded.people, 12);
+    assert_eq!(seeded.people, 13);
 
     let newest_after: chrono::NaiveDate = sqlx::query_scalar("SELECT max(date) FROM workdays").fetch_one(&server.pool).await.unwrap();
     assert!(newest_after > newest_before, "the history has to reach the new today");
@@ -729,7 +738,7 @@ async fn a_demo_whose_history_stopped_is_generated_again() {
         .await
         .unwrap();
     assert_eq!(before, after);
-    assert_eq!(server.count("users").await, 12);
+    assert_eq!(server.count("users").await, 13);
     assert_eq!(server.count("departments").await, 3);
 
     // And it is still a demo, so the banner keeps saying nothing here is real.
@@ -895,10 +904,15 @@ async fn the_demo_closes_its_periods_but_the_last_and_pays_by_hand() {
     assert!(seeded.closed_periods >= 2, "closed halves of a month to look at: {seeded:?}");
     let today = Utc::now().date_naive();
 
-    // The ribbon: closed periods, one ended and left to close, the current.
+    // The ribbon: closed periods, one ended and left to close, the current -
+    // read by the bookkeeper, who keeps the pay; the administrator beside her
+    // runs the installation and reads none of it (ADR 0033).
+    let books = signed_in(&server, BOOKKEEPER).await;
     let admin = signed_in(&server, &showcased(UserRole::Admin)).await;
     let range = format!("from={}&to={today}", today - Duration::weeks(9));
-    let (status, ribbon) = server.get_with_cookie(&format!("/api/v1/pay-periods?{range}"), Some(&admin)).await;
+    let (status, _) = server.get_with_cookie(&format!("/api/v1/pay-periods?{range}"), Some(&admin)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "the demo's administrator does not hold the pay");
+    let (status, ribbon) = server.get_with_cookie(&format!("/api/v1/pay-periods?{range}"), Some(&books)).await;
     assert_eq!(status, StatusCode::OK, "{ribbon}");
     assert_eq!(ribbon["schedule"]["kind"], "half_month");
     let states: Vec<&str> = ribbon["periods"]
@@ -937,12 +951,23 @@ async fn the_demo_closes_its_periods_but_the_last_and_pays_by_hand() {
     // A closed period reads the same now as when it was closed: nothing on
     // the demo arrives late.
     let close = &ribbon["periods"][0]["close"]["id"];
-    let (status, detail) = server.get_with_cookie(&format!("/api/v1/pay-periods/{close}"), Some(&admin)).await;
+    let (status, detail) = server.get_with_cookie(&format!("/api/v1/pay-periods/{close}"), Some(&books)).await;
     assert_eq!(status, StatusCode::OK, "{detail}");
     assert!(!detail["people"].as_array().unwrap().is_empty());
     for person in detail["people"].as_array().unwrap() {
         assert_eq!(person["changed"], false, "{person}");
     }
+    assert_eq!(detail["closed_by"]["name"], "Ana Lindqvist", "she closed it: {detail}");
+
+    // Everybody can read who keeps their pay, and how she came to.
+    let (status, manifest) = server.get_with_cookie("/api/v1/privacy", Some(&employee)).await;
+    assert_eq!(status, StatusCode::OK, "{manifest}");
+    assert_eq!(manifest["pay_visible_to"], serde_json::json!(["Ana Lindqvist"]), "{manifest}");
+    let (status, granted) = server.get_with_cookie("/api/v1/audit?action=finance.granted", Some(&admin)).await;
+    assert_eq!(status, StatusCode::OK, "{granted}");
+    assert_eq!(granted.as_array().map(Vec::len), Some(1), "{granted}");
+    assert_eq!(granted[0]["target_label"], BOOKKEEPER);
+    assert_eq!(granted[0]["details"]["recovery"], true, "given because nobody held it yet");
 
     server.close().await;
 }
