@@ -2,3 +2,8 @@
 # what has fallen behind it: a gate run against older packages than the lock
 # names passes for something other than what ships.
 verifyDepsBeforeRun: install
+# svgo, which astro brings, asks for css-what ^7, and the fix for three
+# advisories (GHSA-4x64-245j-54h4, GHSA-2xp8-p559-r942, GHSA-9j36-46c5-8qff)
+# is only in 8.1.0. Goes away with the svgo release that asks for 8.
+overrides:
+  css-what: ^8.1.0
