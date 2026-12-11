@@ -2,6 +2,26 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.37.0] - 2026-12-11
+
+### Bug Fixes
+- Start the pay periods where the history starts
+- Call an entry replaced, not corrected, once withdrawn
+
+### Build
+- Override css-what for three advisories
+
+### Dependencies
+- Take the week's updates, hold typescript and rusqlite
+
+### Features
+- Serve the web UI compressed
+- Read and change the team's pay at once
+- Give the team's pay its screens
+
+### style
+- Box the largest change of terms, copy the overtime rules
+
 ## [0.36.0] - 2026-12-08
 
 ### Build
