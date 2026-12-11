@@ -518,7 +518,7 @@
     "entry": {
       "correct": "Correct",
       "withdraw": "Withdraw",
-      "corrected": "Corrected",
+      "corrected": "Replaced",
       "withdrawal": "Withdrawn"
     },
     "withdraw": {
