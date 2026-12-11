@@ -18,6 +18,11 @@ interface Session {
   unreachable: boolean
   retry: () => void
   signIn: (email: string, password: string) => Promise<void>
+  /**
+   * Asks again who is signed in, after a change that may have moved what they
+   * may do - giving away their own access to pay, above all.
+   */
+  refresh: () => Promise<void>
   signOut: () => Promise<void>
 }
 
@@ -77,6 +82,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setUser(await api.me())
   }, [])
 
+  const refresh = useCallback(async () => setUser(await api.me()), [])
+
   const signOut = useCallback(async () => {
     try {
       await api.logout()
@@ -87,7 +94,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     }
   }, [])
 
-  const value = useMemo(() => ({ user, unreachable, retry, signIn, signOut }), [user, unreachable, retry, signIn, signOut])
+  const value = useMemo(
+    () => ({ user, unreachable, retry, signIn, refresh, signOut }),
+    [user, unreachable, retry, signIn, refresh, signOut],
+  )
   return <SessionContext value={value}>{children}</SessionContext>
 }
 

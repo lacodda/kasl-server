@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { Link } from 'react-router'
 import { api, type PrivacyManifest } from '@/lib/api'
 import { dated } from '@/lib/day'
+import { useSession } from '@/lib/session'
 import { Panel } from '@/components/ui/panel'
 
 /**
@@ -14,6 +16,7 @@ import { Panel } from '@/components/ui/panel'
  */
 export function Privacy() {
   const { t } = useTranslation()
+  const { user } = useSession()
   const [manifest, setManifest] = useState<PrivacyManifest | null>(null)
   const [failed, setFailed] = useState(false)
 
@@ -99,6 +102,13 @@ export function Privacy() {
               ))}
             </ul>
           </>
+        )}
+        {/* For whoever may change the list, beside the list: an administrator
+            setting the pay up has no tab that leads there. */}
+        {user?.may_give_finance && (
+          <Link to="/pay/access" className="mt-3 inline-block text-sm text-accent-2 underline-offset-2 hover:underline">
+            {t('privacy.payAccess')}
+          </Link>
         )}
       </Section>
 

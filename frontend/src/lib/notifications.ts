@@ -67,10 +67,10 @@ export function segments(body: string): Segment[] {
     .filter((segment) => segment.text !== '')
 }
 
-/** A screen a notice points at: where to go, and which of the two it is. */
+/** A screen a notice points at: where to go, and what the link says. */
 export interface Screen {
   to: string
-  screen: 'day' | 'privacy'
+  screen: 'day' | 'privacy' | 'access'
 }
 
 /**
@@ -96,6 +96,10 @@ export function screenFor(notice: Notification): Screen | null {
       return day(notice.returned?.date ?? null)
     case 'privacy.changed':
       return { to: '/privacy', screen: 'privacy' }
+    case 'pay_access.changed':
+      // The same screen, for another reason: it names everybody who can read
+      // the pay, and everybody signed in may open it.
+      return { to: '/privacy', screen: 'access' }
     default:
       return null
   }

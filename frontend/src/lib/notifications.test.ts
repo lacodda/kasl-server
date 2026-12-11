@@ -81,6 +81,7 @@ describe('screenFor', () => {
   it('points an alert at the day and a privacy change at the manifest', () => {
     expect(screenFor(notice({ kind: 'alert.raised' }))).toEqual({ to: '/day', screen: 'day' })
     expect(screenFor(notice({ kind: 'privacy.changed' }))).toEqual({ to: '/privacy', screen: 'privacy' })
+    expect(screenFor(notice({ kind: 'pay_access.changed' }))).toEqual({ to: '/privacy', screen: 'access' })
     expect(screenFor(notice({ kind: 'agent.issued' }))).toBeNull()
   })
 

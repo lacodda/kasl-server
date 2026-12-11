@@ -4,8 +4,15 @@ import { useTranslation } from 'react-i18next'
 import type { Notification } from '@/lib/api'
 import { moment } from '@/lib/day'
 import { useInbox } from '@/lib/inbox'
-import { noticeState, readThrough, screenFor, segments } from '@/lib/notifications'
+import { noticeState, readThrough, screenFor, segments, type Screen } from '@/lib/notifications'
 import { Panel } from '@/components/ui/panel'
+
+/** What the link to each screen says. */
+const OPEN: Record<Screen['screen'], string> = {
+  day: 'notifications.openDay',
+  privacy: 'notifications.openPrivacy',
+  access: 'notifications.openAccess',
+}
 
 /**
  * What the server has told you.
@@ -116,7 +123,7 @@ function Notice({ notice, openedAt }: { notice: Notification; openedAt: number }
             )}
             {screen && (
               <Link to={screen.to} className="text-accent-2 underline-offset-2 hover:underline">
-                {t(screen.screen === 'day' ? 'notifications.openDay' : 'notifications.openPrivacy')}
+                {t(OPEN[screen.screen])}
               </Link>
             )}
           </p>

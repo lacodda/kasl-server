@@ -71,6 +71,60 @@ screen, beside the full day; everyone else reads there whether it is on.
 The version in the header comes from `/health` - the server's, not the
 bundle's. One product, one number.
 
+## The pay
+
+**Pay** is there for whoever holds
+[access to pay](/kasl-server/reference/access-to-pay/), whatever their role: a
+bookkeeper who is an employee here has the tab, and an administrator without
+the privilege does not.
+
+It opens on the [pay period](/kasl-server/reference/pay-periods/) waiting to be
+closed, or on the running one when nothing waits, and the arrows go to its
+neighbours. Above the list is what the period comes to, a figure for each
+currency; amounts in two currencies are never added. Below it is everybody, by
+name and never in the order of what they earn: the terms in force, the version
+that takes over next, what the period came to, and why when something in it
+earned nothing - hours worked with no terms, a day still open, piecework with no
+rate. Somebody who left is listed while a period still owes them. Until a
+schedule is set the figures go by the calendar month, and the screen offers to
+set one.
+
+**Choose people to change several at once.** **New terms** raises each person's
+own rate by a percent or by an amount, or sets the same terms for all of them.
+It shows first what each person's rate becomes and who the change does not fit,
+with the reason; **Leave them out** goes on without them, and nothing is
+recorded until you press **Record**. **Bonus or deduction** gives each of them
+the same amount with the same reason, which they read. Either is recorded for
+all of them or for nobody. See [the team's pay](/kasl-server/reference/the-teams-pay/).
+
+**A person's name opens their pay**, in two views. **The period** is what is
+dated: their bonuses and deductions, their
+[piecework](/kasl-server/reference/piecework/), and each day with the sum it was
+worked out by - so many hours at such a rate, so many of them overtime. An
+entry is corrected or withdrawn there, and the one it replaces stays in the
+list, struck through. **Terms and rates** is what stands: every version of the
+[pay terms](/kasl-server/reference/pay-terms/), overtime included, and the
+piece rates. Opening somebody's pay is recorded in
+[the audit log](/kasl-server/reference/the-audit-log/).
+
+**Close the period** shows the totals about to be frozen and names whoever has
+work in it that earns nothing, because afterwards neither can be put right on
+its own date. A closed period has a page of its own - **What was frozen** -
+with each person's frozen figure beside what the same dates would come to now.
+Where the two differ, a day came in late or the terms changed since, and the
+difference is settled in a period still open. The last closed period can be
+reopened there, with a reason that is kept.
+
+**Who has access** lists the people who can read and change everybody's pay;
+those on the list give access and withdraw it. While nobody holds it, an
+administrator gives it, from a link under **Who can see your pay** on **My
+data** - the same place where everybody reads who is on the list. The whole
+team is told of every change to it.
+
+Figures are typed with a point before the decimals and nothing between the
+thousands. `6,200` is refused rather than read, because it is six thousand to
+one person and six and a fifth to another.
+
 ## Periods, comparison and export
 
 Both the personal page and the team screen show **a day, a week or a month**,
@@ -114,7 +168,7 @@ bars and the same signals.
 
 What changes is the arrangement. The header's tabs move to a bar along the
 bottom, where the thumb already is - a bar rather than a menu behind a button,
-because three or four destinations fit across a phone as they are and a menu
+because three to six destinations fit across a phone as they are and a menu
 would bring state, a focus trap and a way to be left open across a route
 change. Both navigations are drawn from one list, so a screen cannot appear in
 one and not the other.
@@ -156,7 +210,10 @@ is fictional stays on the sheet, as it does on a screenshot.
 
 The page you land on - signing in, or **My day** - comes with the first load;
 every other screen is fetched the first time you open it, so an employee's
-browser never downloads the manager's screens. If one cannot be fetched - the
+browser never downloads the manager's screens. The files are sent compressed to
+any browser that takes them so, with nothing to configure in front of the
+server ([ADR 0035](https://github.com/lacodda/kasl-server/blob/main/docs/adr/0035-compressed-copies-of-the-web-ui.md)).
+If one cannot be fetched - the
 connection dropped, or the server was upgraded while the page stood open - the
 screen says so in its place, with the header still there, and **Reload the
 page** fetches the current version.

@@ -15,11 +15,12 @@
   "nav": {
     "myDay": "My day",
     "team": "Team",
-    "month": "The month",
+    "month": "Month",
     "privacy": "My data",
     "signOut": "Sign out",
     "sections": "Sections",
-    "calendar": "Calendar"
+    "calendar": "Calendar",
+    "pay": "Pay"
   },
   "myDay": {
     "title": {
@@ -242,6 +243,333 @@
     "weekWorked": "Week of {{week}} - {{hours}}",
     "emptyWeek": "Week of {{week}} - nothing recorded"
   },
+  "pay": {
+    "title": "Pay",
+    "subtitle": "Everybody by name: how they are paid, and what the period comes to.",
+    "close": "Close",
+    "cancel": "Cancel",
+    "back": "Back",
+    "backToTeam": "Back to the team's pay",
+    "search": "Find a person or a department",
+    "nobody": "Nobody matches.",
+    "left": "Left",
+    "noTerms": "No terms",
+    "next": "From {{date}}:",
+    "since": "From {{date}}",
+    "choose": "Choose {{name}}",
+    "chooseAll": "Choose everybody listed",
+    "chosen_one": "{{count}} chosen",
+    "chosen_other": "{{count}} chosen",
+    "hidden_one": "{{count}} person who left and has nothing in this period is not listed. A search finds them.",
+    "hidden_other": "{{count}} people who left and have nothing in this period are not listed. A search finds them.",
+    "recordedBy": "Recorded by {{name}}, {{at}}",
+    "correcting": "The correction takes the place of the entry, which stays in the history.",
+    "saveCorrection": "Save the correction",
+    "basis": {
+      "hourly": "Hourly",
+      "daily": "Daily",
+      "monthly": "Monthly"
+    },
+    "per": {
+      "hourly": "an hour",
+      "daily": "a day",
+      "monthly": "a month"
+    },
+    "view": {
+      "label": "View",
+      "period": "The period",
+      "terms": "Terms and rates"
+    },
+    "standing": {
+      "current": "In force",
+      "upcoming": "Upcoming",
+      "ended": "Ended",
+      "superseded": "Corrected"
+    },
+    "fields": {
+      "basis": "Paid",
+      "rate": {
+        "hourly": "Rate per hour",
+        "daily": "Rate per day",
+        "monthly": "Salary per month"
+      },
+      "amount": "Amount",
+      "currency": "Currency",
+      "amountHelp": "A point before the decimals, nothing between the thousands: 6200.50",
+      "from": "From",
+      "fromHelp": "The first date the new terms apply to.",
+      "date": "Date",
+      "dateHelp": "It counts in the pay period this date falls in.",
+      "note": "Note",
+      "noteHelp": "They read it too."
+    },
+    "totals": {
+      "team": "The whole team",
+      "person": "In this period",
+      "nothing": "Nothing in this period.",
+      "worked": "{{hours}} worked",
+      "overtime": "{{hours}} of it overtime",
+      "pieces": "piecework {{amount}}",
+      "bonuses": "bonuses {{amount}}",
+      "deductions": "deductions {{amount}}"
+    },
+    "gaps": {
+      "noTerms": "{{hours}} worked with no terms",
+      "openDays_one": "{{count}} day still open",
+      "openDays_other": "{{count}} days still open",
+      "noRate_one": "{{count}} entry of piecework with no rate",
+      "noRate_other": "{{count}} entries of piecework with no rate"
+    },
+    "period": {
+      "previous": "Previous pay period",
+      "next": "Next pay period",
+      "frozen": "What was frozen",
+      "state": {
+        "closed": "Closed",
+        "open": "To close",
+        "current": "Running",
+        "upcoming": "Upcoming"
+      }
+    },
+    "schedule": {
+      "link": "Schedule",
+      "title": "Pay periods",
+      "description": "One schedule for the whole team: a period is closed for everybody at once.",
+      "none": "No pay periods yet",
+      "noneHint": "Until you say how the dates are cut into periods, figures are shown by the calendar month and nothing can be closed.",
+      "set": "Set the periods",
+      "save": "Save",
+      "saved": "The schedule is saved.",
+      "kindLabel": "A period is",
+      "kind": {
+        "month": "A month",
+        "half_month": "Half a month",
+        "two_weeks": "Two weeks",
+        "week": "A week"
+      },
+      "kindHelp": {
+        "month": "A calendar month.",
+        "half_month": "The 1st to the 15th, and the 16th to the month's last day.",
+        "two_weeks": "Fourteen days, counted from the first date not closed.",
+        "week": "Monday to Sunday."
+      },
+      "from": "The first period starts on",
+      "fromHelp": "Dates before it belong to no period.",
+      "fromFixed": "Periods through {{date}} are closed and keep their dates. A change reshapes the ones after."
+    },
+    "closing": {
+      "open": "Close the period",
+      "title": "Close {{from}} — {{to}}?",
+      "description": "Everybody's figures are frozen as they stand. A day that arrives later, or terms changed later, will not move them.",
+      "submit": "Close the period",
+      "gaps_one": "{{count}} person has work that earns nothing",
+      "gaps_other": "{{count}} people have work that earns nothing"
+    },
+    "reopening": {
+      "open": "Reopen",
+      "title": "Reopen {{from}} — {{to}}?",
+      "description": "The money is worked out afresh until the period is closed again. What was frozen is kept, with the reason.",
+      "submit": "Reopen the period",
+      "reason": "Reason",
+      "reasonHelp": "Kept with the close, for whoever keeps the pay.",
+      "placeholder": "A week of hours came in late"
+    },
+    "frozen": {
+      "title": "A closed pay period",
+      "closedBy": "Closed by {{name}}, {{at}}",
+      "reopened": "Reopened by {{name}}, {{at}}",
+      "person": "Person",
+      "frozen": "Frozen",
+      "now": "Now",
+      "changed": "Moved since",
+      "same": "The same dates come to the same money now.",
+      "moved_one": "The same dates come to other money now for {{count}} person. The frozen figures stand; settle the difference with a bonus or a deduction in a period still open.",
+      "moved_other": "The same dates come to other money now for {{count}} people. The frozen figures stand; settle the difference with a bonus or a deduction in a period still open."
+    },
+    "overtime": {
+      "title": "Overtime",
+      "help": "A multiplier of the rate: 1.5 pays half as much again.",
+      "none": "No overtime rules",
+      "daily": "Long days",
+      "weekly": "Long weeks",
+      "restDays": "Work on weekends and holidays",
+      "from": "Counted from",
+      "dailyNorm": "The day's norm",
+      "weeklyNorm": "The week's norm",
+      "setHours": "Set hours",
+      "after": "After, hours",
+      "multiplier": "Multiplier",
+      "second": "A higher rate further on",
+      "secondAfter": "After hours more",
+      "phrase": {
+        "dailyNorm": "×{{multiplier}} past the day's norm",
+        "daily": "×{{multiplier}} past {{after}} h a day",
+        "weeklyNorm": "×{{multiplier}} past the week's norm",
+        "weekly": "×{{multiplier}} past {{after}} h a week",
+        "then": "×{{multiplier}} after {{after}} h more",
+        "restDays": "×{{multiplier}} on weekends and holidays"
+      }
+    },
+    "terms": {
+      "open": "New terms",
+      "title_one": "New terms for {{count}} person",
+      "title_other": "New terms for {{count}} people",
+      "description": "You see what it does to each of them before anything is recorded.",
+      "way": "What changes",
+      "byPercent": "Percent",
+      "byAmount": "Amount",
+      "same": "Set terms",
+      "percent": "Percent",
+      "percentHelp": "Of their own rate. A minus is a cut. The basis, the currency and overtime stay.",
+      "add": "Add to the rate",
+      "addHelp": "For people paid in this currency and by this basis. A minus is a cut.",
+      "paid": "To people paid",
+      "notePlaceholder": "Annual review",
+      "preview": "Preview",
+      "previewTitle_one": "What changes for {{count}} person",
+      "previewTitle_other": "What changes for {{count}} people",
+      "previewFrom": "From {{date}}. Nothing is recorded yet.",
+      "becomes": "becomes",
+      "until": "Only until {{date}}: other terms are recorded from then.",
+      "record_one": "Record for {{count}} person",
+      "record_other": "Record for {{count}} people",
+      "recorded_one": "New terms recorded for {{count}} person, from {{date}}.",
+      "recorded_other": "New terms recorded for {{count}} people, from {{date}}.",
+      "misfits_one": "The change does not fit {{count}} person",
+      "misfits_other": "The change does not fit {{count}} people",
+      "leaveOut": "Leave them out",
+      "misfit": {
+        "no_terms": "no terms are in force on that date",
+        "already_changed": "already has terms starting on that date",
+        "other_terms": "is paid in another currency or by another basis",
+        "unchanged": "is paid like this already",
+        "out_of_range": "the rate would come to nothing, or to more than can be kept",
+        "retired_currency": "is paid in a currency that has been replaced"
+      }
+    },
+    "version": {
+      "history": "Pay terms",
+      "new": "New terms",
+      "none": "No terms yet. Until there are, their hours earn nothing.",
+      "title": "New terms for {{name}}",
+      "description": "A version that starts on the same date as an earlier one corrects it. Nothing is erased.",
+      "submit": "Record the terms",
+      "fromHelp": "The first date they apply to. It may be in the past, while that pay period is open."
+    },
+    "adjustment": {
+      "section": "Bonuses and deductions",
+      "open": "Bonus or deduction",
+      "new": "Bonus or deduction",
+      "none": "None in this period.",
+      "title": "A bonus or a deduction for {{name}}",
+      "correctTitle": "Correct an entry of {{name}}",
+      "titleMany_one": "A bonus or a deduction for {{count}} person",
+      "titleMany_other": "A bonus or a deduction for {{count}} people",
+      "kindLabel": "Kind",
+      "kind": {
+        "bonus": "Bonus",
+        "deduction": "Deduction"
+      },
+      "each": "Amount for each",
+      "eachGets": {
+        "bonus": "Each of them gets {{amount}}.",
+        "deduction": "{{amount}} is taken from each of them."
+      },
+      "notePlaceholder": "Release bonus",
+      "record": {
+        "bonus": "Record the bonus",
+        "deduction": "Record the deduction"
+      },
+      "recordedMany": {
+        "bonus_one": "The bonus is recorded for {{count}} person.",
+        "bonus_other": "The bonus is recorded for {{count}} people.",
+        "deduction_one": "The deduction is recorded for {{count}} person.",
+        "deduction_other": "The deduction is recorded for {{count}} people."
+      }
+    },
+    "pieceRate": {
+      "history": "Piece rates",
+      "new": "New rate",
+      "change": "Change the rate",
+      "none": "Nothing is paid by the piece.",
+      "title": "A piece rate for {{name}}",
+      "description": "What one unit pays, beside the hours or the salary.",
+      "submit": "Record the rate",
+      "unit": "Unit",
+      "unitHelp": "What is counted, in the singular.",
+      "unitPlaceholder": "page",
+      "rate": "Rate per unit"
+    },
+    "pieceWork": {
+      "section": "Piecework",
+      "new": "Enter work",
+      "none": "None entered in this period.",
+      "unpriced": "Nothing is paid by the piece.",
+      "setRate": "Set a piece rate",
+      "title": "Piecework of {{name}}",
+      "correctTitle": "Correct piecework of {{name}}",
+      "description": "How many units were done, and on which date.",
+      "submit": "Enter the work",
+      "quantity": "Quantity",
+      "quantityHelp": "Half a unit is a quantity too: 0.5",
+      "done": "{{quantity}} × {{unit}}",
+      "noRate": "no rate on that date"
+    },
+    "entry": {
+      "correct": "Correct",
+      "withdraw": "Withdraw",
+      "corrected": "Corrected",
+      "withdrawal": "Withdrawn"
+    },
+    "withdraw": {
+      "title": "Withdraw this entry?",
+      "submit": "Withdraw",
+      "reason": "Reason",
+      "placeholder": "Entered twice"
+    },
+    "day": {
+      "section": "Days",
+      "none": "No days in this period.",
+      "rest": "Day of rest",
+      "status": {
+        "accrued": "counted",
+        "open": "still open",
+        "away": "away",
+        "no_terms": "no terms"
+      },
+      "line": {
+        "hours": "{{hours}} at {{rate}} an hour",
+        "day": "{{hours}} of {{of}}, at {{rate}} a day",
+        "salary": "{{hours}} of the month's {{of}}, at {{rate}} a month",
+        "overtime": "{{hours}} overtime at {{rate}} ×{{multiplier}}",
+        "premium": "{{hours}} of it overtime: what ×{{multiplier}} adds to {{rate}}"
+      }
+    },
+    "role": {
+      "admin": "Administrator",
+      "manager": "Manager",
+      "employee": "Employee"
+    },
+    "access": {
+      "link": "Who has access",
+      "title": "Access to pay",
+      "subtitle": "These people read and change everybody's pay: terms, what the hours earn, bonuses, deductions and pay periods. No role gives it, the administrator's included.",
+      "backToPrivacy": "Back to what is stored",
+      "holders": "Have access",
+      "others": "No access",
+      "give": "Give access",
+      "withdraw": "Withdraw",
+      "last": "The last one keeps it. Give it to somebody else first.",
+      "nobody": "Nobody has access to pay",
+      "nobodyHint": "While that is so, an administrator can give it - to whoever keeps the pay, or to themselves. After that, only the people who have it can.",
+      "giveTitle": "Give {{name}} access to pay?",
+      "withdrawTitle": "Withdraw access to pay from {{name}}?",
+      "giveDetail": "They will read and change everybody's pay, yours included.",
+      "withdrawDetail": "They stop reading everybody's pay at once. Their own stays readable to them.",
+      "told": "Everybody on this server is told that the list changed, and who is on it now.",
+      "yourself": "This is your own access: the section closes for you."
+    }
+  },
   "privacy": {
     "title": "What this server stores about you",
     "level": "Detail level",
@@ -264,7 +592,8 @@
     "readBy": "With the access of {{by}} · about {{about}}",
     "payVisibleTo": "Who can see your pay",
     "payVisibleToHint": "Only these people read everybody's pay terms, accruals, bonuses and deductions - besides you, who read your own. Being an administrator or a manager does not give it.",
-    "payVisibleToNobody": "Nobody but you can read your pay."
+    "payVisibleToNobody": "Nobody but you can read your pay.",
+    "payAccess": "Change who can"
   },
   "webhooks": {
     "title": "Webhooks",
@@ -299,7 +628,8 @@
     "roles": {
       "admin": "Administrator",
       "manager": "Manager",
-      "employee": "Employee"
+      "employee": "Employee",
+      "bookkeeper": "Bookkeeper"
     },
     "password": "Every account uses the password {{password}}."
   },
@@ -354,7 +684,7 @@
   "notifications": {
     "title": "Notifications",
     "subtitle": "What this server has told you. kasl shows the same notices on your machines; reading them here stops the toasts.",
-    "none": "Nothing yet. When the server tells your manager something about your days, when a manager writes a note on one of your days or answers a day you reported, when a machine starts or stops reporting as you, or when what is stored about you changes, you are told here and on your machine.",
+    "none": "Nothing yet. When the server tells your manager something about your days, when a manager writes a note on one of your days or answers a day you reported, when a machine starts or stops reporting as you, when what is stored about you changes, or when somebody else can read your pay, you are told here and on your machine.",
     "unread": "New",
     "over": "Over since {{at}}",
     "withdrawn": "Withdrawn {{at}}",
@@ -362,7 +692,8 @@
     "openPrivacy": "See what is stored",
     "bell": "Notifications",
     "bellUnread_one": "Notifications, {{count}} new",
-    "bellUnread_other": "Notifications, {{count}} new"
+    "bellUnread_other": "Notifications, {{count}} new",
+    "openAccess": "See who can read your pay"
   },
   "notes": {
     "title": "Notes",

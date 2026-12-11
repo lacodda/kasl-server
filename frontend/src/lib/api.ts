@@ -22,6 +22,12 @@ export interface Identity {
    * (ADR 0033).
    */
   finance: boolean
+  /**
+   * Whether they may give and withdraw that privilege right now. Holders may;
+   * an administrator only while nobody active holds it. Computed by the rule
+   * the route enforces, so the screen never restates it (ADR 0034).
+   */
+  may_give_finance: boolean
 }
 
 export type PrivacyLevel = 'full' | 'moderate' | 'coarse'
@@ -584,6 +590,7 @@ export type NotificationKind =
   | 'note.added'
   | 'report.approved'
   | 'report.returned'
+  | 'pay_access.changed'
 
 /**
  * One thing the server told the signed-in person (ADR 0020).
@@ -619,6 +626,8 @@ export interface Notification {
   /** One notice per approval, naming every day it covered at the figures approved. */
   approved?: { reviewer: string; days: { date: string; kind: WorkdayKind; worked_seconds: number }[] }
   returned?: { id: string; date: string; reviewer: string; reason?: string }
+  /** Who can read everybody's pay after the change, by name (ADR 0034). */
+  pay_access?: { id: string; name: string; change: 'granted' | 'withdrawn'; holders: string[]; yours: boolean }
 }
 
 export interface Inbox {
@@ -651,6 +660,348 @@ export interface TrendResponse {
 }
 
 /** A request the server refused, carrying the status so a caller can branch. */
+/*
+ * The pay (ADRs 0027-0034).
+ *
+ * Every figure of money, and every multiplier and quantity, is a decimal
+ * string: a JSON number is a float here, and money is not. The screens format
+ * these strings and never do arithmetic on them - every sum a screen shows is
+ * a sum the server answered.
+ */
+
+/** How somebody is paid: per hour worked, per day worked, or a salary. */
+export type PayBasis = 'hourly' | 'daily' | 'monthly'
+
+/** The second step of a ladder: `after` hours past the first. */
+export interface OvertimeStep {
+  after: string
+  multiplier: string
+}
+
+/** From how many hours overtime is paid, and at what. `after` is hours, or `norm`. */
+export interface OvertimeLadder extends OvertimeStep {
+  then: OvertimeStep | null
+}
+
+export interface Overtime {
+  daily: OvertimeLadder | null
+  weekly: OvertimeLadder | null
+  /** The multiplier of an hour on a date the calendar asks nothing of. */
+  rest_days: string | null
+}
+
+/** Who recorded something. */
+export interface Recorder {
+  id: string
+  name: string
+}
+
+/** One version of somebody's pay terms. */
+export interface PayVersion {
+  id: number
+  effective_from: string
+  basis: PayBasis
+  rate: string
+  currency: string
+  note: string | null
+  overtime: Overtime
+  state: Standing
+  recorded_at: string
+  recorded_by: Recorder
+}
+
+/** Latest start first; a person with no terms has none. */
+export interface PayHistory {
+  user_id: string
+  as_of: string
+  versions: PayVersion[]
+}
+
+export interface NewPayVersion {
+  effective_from: string
+  basis: PayBasis
+  rate: string
+  currency: string
+  note?: string
+  overtime: Overtime
+}
+
+/** What a range came to in one currency. Amounts in two are never added. */
+export interface PayTotal {
+  currency: string
+  /** Everything, the layers below included. */
+  amount: string
+  piece_amount: string
+  bonus_amount: string
+  deduction_amount: string
+  worked_seconds: number
+  overtime_seconds: number
+}
+
+/** What is in the range and earned nothing, and why. */
+export interface NotAccrued {
+  /** Hours worked on dates no terms cover. */
+  no_terms_seconds: number
+  /** Days their agent has not finished. */
+  open_days: number
+  /** Pieces dated before any rate of their kind. */
+  no_rate_pieces: number
+}
+
+/** Somebody as the keeper of the pay sees them: nothing of their days. */
+export interface FinancePerson {
+  id: string
+  email: string
+  display_name: string
+  role: UserRole
+  active: boolean
+  finance: boolean
+  department: string | null
+}
+
+export interface PersonPay extends FinancePerson {
+  /** In force today; `null` when nothing is. */
+  terms: PayVersion | null
+  /** The version that takes over next, when one is recorded already. */
+  next_terms: PayVersion | null
+  totals: PayTotal[]
+  not_accrued: NotAccrued
+}
+
+export interface PayOverview {
+  from: string
+  to: string
+  as_of: string
+  totals: PayTotal[]
+  people: PersonPay[]
+}
+
+/** One change of terms, for however many people. */
+export type TermsChange =
+  | { percent: string }
+  | { amount: { add: string; currency: string; basis: PayBasis } }
+  | { terms: { basis: PayBasis; rate: string; currency: string; overtime: Overtime } }
+
+/** Why a change does not fit somebody - the server's `Misfit`. */
+export type Misfit = 'no_terms' | 'already_changed' | 'other_terms' | 'unchanged' | 'out_of_range' | 'retired_currency'
+
+export interface TermsOffer {
+  basis: PayBasis
+  rate: string
+  currency: string
+  overtime: Overtime
+}
+
+export interface TermsOutcomeRow {
+  user_id: string
+  name: string
+  email: string
+  before: TermsOffer | null
+  after: TermsOffer | null
+  misfit: Misfit | null
+  /** The start of a later version recorded already: the change lasts until then. */
+  until: string | null
+  version: number | null
+}
+
+export interface TermsOutcome {
+  effective_from: string
+  recorded: boolean
+  people: TermsOutcomeRow[]
+}
+
+export interface TermsRequest {
+  people: string[]
+  effective_from: string
+  change: TermsChange
+  note?: string
+}
+
+export type AdjustmentKind = 'bonus' | 'deduction'
+
+export interface NewAdjustment {
+  date: string
+  kind: AdjustmentKind
+  amount: string
+  currency: string
+  note: string
+  corrects?: number
+}
+
+export interface AdjustmentEntry {
+  id: number
+  date: string
+  kind: AdjustmentKind
+  amount: string
+  currency: string
+  note: string
+  corrects: number | null
+  corrected_by: number | null
+  /** Nothing has corrected it, and it is not a withdrawal. */
+  counted: boolean
+  recorded_at: string
+  recorded_by: Recorder
+}
+
+export interface PieceRateVersion {
+  id: number
+  effective_from: string
+  rate: string
+  currency: string
+  note: string | null
+  state: Standing
+  recorded_at: string
+  recorded_by: Recorder
+}
+
+export interface PieceRates {
+  user_id: string
+  as_of: string
+  units: { unit: string; versions: PieceRateVersion[] }[]
+}
+
+export interface NewPieceRate {
+  unit: string
+  effective_from: string
+  rate: string
+  currency: string
+  note?: string
+}
+
+/** The kasl task some work was done under. No name once tasks are not stored. */
+export interface TaskRef {
+  group: number
+  name: string | null
+}
+
+export interface PieceWorkEntry {
+  id: number
+  date: string
+  unit: string
+  quantity: string
+  task: TaskRef | null
+  note: string | null
+  corrects: number | null
+  corrected_by: number | null
+  counted: boolean
+  recorded_at: string
+  recorded_by: Recorder
+}
+
+export interface NewPieceWork {
+  date: string
+  unit: string
+  quantity: string
+  task?: number
+  note?: string
+  corrects?: number
+}
+
+export type AccrualStatus = 'accrued' | 'open' | 'away' | 'no_terms'
+export type AccrualLineKind = 'hours' | 'day' | 'overtime' | 'overtime_premium' | 'salary'
+
+/** One line of a date's money: so many hours at such a rate. */
+export interface AccrualLine {
+  kind: AccrualLineKind
+  rule: 'daily' | 'weekly' | 'rest_day' | null
+  seconds: number | null
+  of_seconds: number | null
+  share: string | null
+  rate: string
+  multiplier: string
+  amount: string
+}
+
+export interface AccrualDay {
+  date: string
+  kind: WorkdayKind
+  rest_day: boolean
+  worked_seconds: number | null
+  norm_seconds: number
+  status: AccrualStatus
+  terms: { id: number; basis: PayBasis; currency: string } | null
+  lines: AccrualLine[]
+  amount: string | null
+}
+
+export interface AccrualPiece {
+  entry: number
+  date: string
+  unit: string
+  quantity: string
+  task: TaskRef | null
+  status: 'accrued' | 'no_rate'
+  rate_id: number | null
+  rate: string | null
+  currency: string | null
+  amount: string | null
+}
+
+export interface Accruals {
+  user_id: string
+  from: string
+  to: string
+  days: AccrualDay[]
+  pieces: AccrualPiece[]
+  totals: PayTotal[]
+  not_accrued: NotAccrued
+  closed_periods: { id: number; starts_on: string; ends_on: string; closed_at: string }[]
+}
+
+export type PeriodKind = 'week' | 'two_weeks' | 'half_month' | 'month'
+export type PayPeriodState = 'closed' | 'open' | 'current' | 'upcoming'
+
+export interface PayPeriod {
+  starts_on: string
+  ends_on: string
+  state: PayPeriodState
+  close: PeriodCloseRef | null
+}
+
+export interface PeriodCloseRef {
+  id: number
+  starts_on: string
+  ends_on: string
+  closed_at: string
+  closed_by: Recorder
+  reopened_at: string | null
+}
+
+export interface PayPeriods {
+  /** Every field is `null` until a schedule is set: there are no periods yet. */
+  schedule: { kind: PeriodKind | null; from: string | null; closed_through: string | null }
+  as_of: string
+  from: string
+  to: string
+  periods: PayPeriod[]
+  next_to_close: { starts_on: string; ends_on: string; closable: boolean } | null
+  reopened: PeriodCloseRef[]
+}
+
+export interface PayFigures {
+  totals: PayTotal[]
+  not_accrued: NotAccrued
+}
+
+/** A close: what it froze, beside what the same dates come to now. */
+export interface PeriodClose {
+  id: number
+  starts_on: string
+  ends_on: string
+  closed_at: string
+  closed_by: Recorder
+  reopened: { at: string; by: Recorder; reason: string } | null
+  totals: { frozen: PayTotal[]; now: PayTotal[] }
+  people: {
+    user_id: string
+    name: string
+    email: string
+    frozen: PayFigures
+    now: PayFigures
+    changed: boolean
+  }[]
+}
+
 export class ApiError extends Error {
   readonly status: number
 
@@ -815,6 +1166,8 @@ export interface Health {
 /** One account a visitor may sign in as on a demo. */
 export interface DemoAccount {
   role: UserRole
+  /** Whether they keep the team's pay, which their role does not say. */
+  finance: boolean
   email: string
   display_name: string
 }
@@ -1031,4 +1384,77 @@ export const api = {
 
   /** Ends a token: its owner's, or anybody's for an administrator. */
   revokeReadToken: (id: string) => request<void>(`/read-tokens/${id}`, { method: 'DELETE' }),
+
+  /**
+   * Everybody's terms and what a range came to, in one read. Holders of the
+   * finance privilege only, like every route below that is not about access.
+   */
+  payOverview: (from: string, to: string) => request<PayOverview>(`/finance/overview?from=${from}&to=${to}`),
+
+  /** What a change of terms would do to each of them. Records nothing. */
+  previewTerms: (change: TermsRequest) =>
+    request<TermsOutcome>('/finance/pay-terms', { method: 'POST', body: JSON.stringify({ ...change, dry_run: true }) }),
+
+  /** Records a version for each of them, or for nobody. */
+  changeTerms: (change: TermsRequest) =>
+    request<TermsOutcome>('/finance/pay-terms', { method: 'POST', body: JSON.stringify(change) }),
+
+  /** The same bonus or deduction for each of them, or for nobody. */
+  adjustPeople: (people: string[], entry: Omit<NewAdjustment, 'corrects'>) =>
+    request<{ people: { user_id: string; entry: number }[] }>('/finance/adjustments', {
+      method: 'POST',
+      body: JSON.stringify({ people, ...entry }),
+    }),
+
+  payTerms: (id: string) => request<PayHistory>(`/users/${id}/pay-terms`),
+
+  /** Records a version. Answers the whole history: one can change another's state. */
+  recordPayTerms: (id: string, version: NewPayVersion) =>
+    request<PayHistory>(`/users/${id}/pay-terms`, { method: 'POST', body: JSON.stringify(version) }),
+
+  accruals: (id: string, from: string, to: string) => request<Accruals>(`/users/${id}/accruals?from=${from}&to=${to}`),
+
+  pieceRates: (id: string) => request<PieceRates>(`/users/${id}/piece-rates`),
+
+  recordPieceRate: (id: string, rate: NewPieceRate) =>
+    request<PieceRates>(`/users/${id}/piece-rates`, { method: 'POST', body: JSON.stringify(rate) }),
+
+  pieceWork: (id: string, from: string, to: string) =>
+    request<{ entries: PieceWorkEntry[] }>(`/users/${id}/piece-work?from=${from}&to=${to}`),
+
+  /** Enters work, or corrects an entry; a quantity of `"0"` withdraws one. */
+  recordPieceWork: (id: string, entry: NewPieceWork) =>
+    request<PieceWorkEntry>(`/users/${id}/piece-work`, { method: 'POST', body: JSON.stringify(entry) }),
+
+  adjustments: (id: string, from: string, to: string) =>
+    request<{ entries: AdjustmentEntry[] }>(`/users/${id}/adjustments?from=${from}&to=${to}`),
+
+  /** Records a bonus or a deduction, or corrects one; `"0"` withdraws it. */
+  recordAdjustment: (id: string, entry: NewAdjustment) =>
+    request<AdjustmentEntry>(`/users/${id}/adjustments`, { method: 'POST', body: JSON.stringify(entry) }),
+
+  payPeriods: (from: string, to: string) => request<PayPeriods>(`/pay-periods?from=${from}&to=${to}`),
+
+  setPaySchedule: (kind: PeriodKind, from: string) =>
+    request<PayPeriods['schedule']>('/pay-periods/schedule', { method: 'PUT', body: JSON.stringify({ kind, from }) }),
+
+  /** Closes the next period, named in full: a stale screen cannot close the one after it. */
+  closePayPeriod: (starts_on: string, ends_on: string) =>
+    request<PeriodClose>('/pay-periods/close', { method: 'POST', body: JSON.stringify({ starts_on, ends_on }) }),
+
+  payPeriod: (id: string) => request<PeriodClose>(`/pay-periods/${id}`),
+
+  /** Reopens the last closed period. The reason is kept with the close. */
+  reopenPayPeriod: (id: number, reason: string) =>
+    request<PeriodClose>(`/pay-periods/${id}/reopen`, { method: 'POST', body: JSON.stringify({ reason }) }),
+
+  /** Everybody, as whoever keeps the pay sees them. Holders only. */
+  financePeople: () => request<FinancePerson[]>('/finance/people'),
+
+  /** Everybody, as an administrator sees them. */
+  users: () => request<FinancePerson[]>('/users'),
+
+  /** Gives or withdraws the finance privilege. Everybody active is told. */
+  setFinance: (id: string, finance: boolean) =>
+    request<void>(`/users/${id}/finance`, { method: 'PUT', body: JSON.stringify({ finance }) }),
 }

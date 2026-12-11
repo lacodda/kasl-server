@@ -97,6 +97,10 @@ hand, and a notice tied to one route would have missed that.
   People with nothing there are answered without it.
 - A raise for people of several bases or currencies by an amount is several
   requests, one per kind of pay.
+- The section is a sixth destination for a manager who also keeps the pay. Six
+  cells fit the phone's bar at 320px, 53px each, with **The month** shortened
+  to **Month** there; a seventh would not. In the header six tabs fit from
+  768px, so the bar now stays until then instead of 640px.
 - An upgrade tells nobody about holders they already had: the notice is about
   a change, and the manifest is where the standing list is.
 - A notice about a person's own new terms is not here. It belongs with the

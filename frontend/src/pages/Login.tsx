@@ -106,7 +106,8 @@ export function Login({ demo = false }: { demo?: boolean }) {
             <div className="mt-2 flex flex-wrap gap-2">
               {accounts.accounts.map((account) => (
                 <Button key={account.email} size="sm" disabled={submitting} onClick={() => tryAs(account)}>
-                  {t(`demo.roles.${account.role}`)}
+                  {/* By what they do: the bookkeeper's role is the employee's. */}
+                  {t(`demo.roles.${account.finance ? 'bookkeeper' : account.role}`)}
                 </Button>
               ))}
             </div>

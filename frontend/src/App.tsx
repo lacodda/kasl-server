@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { NavLink, Navigate, Route, Routes, useLocation } from 'react-router'
 import { useTranslation } from 'react-i18next'
-import { Bell, CalendarCheck, CalendarDays, CalendarRange, ShieldCheck, Users } from 'lucide-react'
+import { Bell, CalendarCheck, CalendarDays, CalendarRange, ShieldCheck, Users, Wallet } from 'lucide-react'
 import { api } from '@/lib/api'
 import { InboxProvider, useInbox } from '@/lib/inbox'
 import { RETRY_MS, useSession } from '@/lib/session'
@@ -35,6 +35,10 @@ const Dashboard = lazy(() => import('@/pages/Dashboard').then((module) => ({ def
 const PersonWeek = lazy(() => import('@/pages/Dashboard').then((module) => ({ default: module.PersonWeek })))
 const Month = lazy(() => import('@/pages/Month').then((module) => ({ default: module.Month })))
 const Notifications = lazy(() => import('@/pages/Notifications').then((module) => ({ default: module.Notifications })))
+const Pay = lazy(() => import('@/pages/Pay').then((module) => ({ default: module.Pay })))
+const PayAccess = lazy(() => import('@/pages/PayAccess').then((module) => ({ default: module.PayAccess })))
+const PayPeriod = lazy(() => import('@/pages/PayPeriod').then((module) => ({ default: module.PayPeriod })))
+const PayPerson = lazy(() => import('@/pages/PayPerson').then((module) => ({ default: module.PayPerson })))
 const Privacy = lazy(() => import('@/pages/Privacy').then((module) => ({ default: module.Privacy })))
 const ReadTokens = lazy(() => import('@/pages/ReadTokens').then((module) => ({ default: module.ReadTokens })))
 const Webhooks = lazy(() => import('@/pages/Webhooks').then((module) => ({ default: module.Webhooks })))
@@ -70,7 +74,7 @@ export function App() {
   // Who gets the team screens. The server decides for real; this only keeps a
   // link out of the way of someone it would refuse.
   const managesPeople = user.role === 'manager' || user.role === 'admin'
-  const sections = destinations(managesPeople)
+  const sections = destinations({ managesPeople, keepsThePay: user.finance })
 
   // The inbox is polled for as long as somebody is signed in, and not a
   // moment before: the question has no answer without a session.
@@ -82,9 +86,9 @@ export function App() {
       {/* The bottom padding is the height of the phone's navigation bar plus
           the home indicator's inset: without it the last row of every screen
           sits under the bar with no way to scroll out from under it. It is
-          dropped at `sm`, where the bar is gone and the tabs are in the
+          dropped at `md`, where the bar is gone and the tabs are in the
           header. */}
-      <main className="flex-1 px-4 pt-4 pb-[calc(env(safe-area-inset-bottom)+4.5rem)] sm:p-6 print:p-0">
+      <main className="flex-1 px-4 pt-4 pb-[calc(env(safe-area-inset-bottom)+4.5rem)] sm:px-6 sm:pt-6 md:pb-6 print:p-0">
         {/* Keyed by the path, so a screen that failed to load is forgotten
             on the way to another one rather than shown in its place. */}
         <ScreenBoundary key={pathname}>
@@ -99,9 +103,17 @@ export function App() {
           {/* No tab either: reached from the export menu, next to the files
               it is the standing version of (ADR 0025). */}
           {managesPeople && <Route path="/read-tokens" element={<ReadTokens />} />}
-          {/* No tab: the phone's bar holds five screens and has five. Reached
-              from the alerts band, next to what it delivers. */}
+          {/* No tab: the phone's bar has no room for a screen this rarely
+              opened. Reached from the alerts band, next to what it delivers. */}
           {user.role === 'admin' && <Route path="/webhooks" element={<Webhooks />} />}
+          {/* By the finance privilege, whatever the role (ADR 0034). Who may
+              change who holds it is another question with another answer: an
+              administrator may while nobody does, and reaches that screen from
+              the privacy page. */}
+          {user.finance && <Route path="/pay" element={<Pay />} />}
+          {user.finance && <Route path="/pay/people/:id" element={<PayPerson />} />}
+          {user.finance && <Route path="/pay/periods/:id" element={<PayPeriod />} />}
+          {user.may_give_finance && <Route path="/pay/access" element={<PayAccess />} />}
           {/* Readable by everyone signed in; the screen hides its controls
               from anyone the server would refuse. */}
           <Route path="/calendar" element={<Calendar />} />
@@ -127,6 +139,7 @@ const ICON = {
   day: CalendarDays,
   team: Users,
   month: CalendarRange,
+  pay: Wallet,
   calendar: CalendarCheck,
   privacy: ShieldCheck,
 } as const
@@ -168,14 +181,17 @@ function Header({ destinations, version }: { destinations: Destination[]; versio
   // fictional team must say so as plainly as a screenshot does.
   return (
     <header className="flex items-center justify-between gap-3 border-b border-line px-4 py-3 sm:px-6 print:hidden">
-      <div className="flex min-w-0 items-baseline gap-3">
+      {/* Holds its width beside the tabs: a long name gives way, not they. */}
+      <div className="flex min-w-0 items-baseline gap-3 md:shrink-0">
         <span className="shrink-0 font-mono text-sm font-semibold text-accent-2">{t('app.name')}</span>
         {/* The server's version, not this bundle's: the UI ships inside the
             binary, and two numbers on one product send bug reports to the
             wrong place. Off the phone's header, where this row has to hold a
             name and a sign-out button at 320px. */}
         <span className="hidden font-mono text-xs text-faint tabular sm:inline">{version}</span>
-        <nav className="ml-4 hidden items-center gap-1 sm:flex">
+        {/* From `md`: six tabs, a name and two buttons do not fit a row any
+            narrower, and the bar along the bottom holds them until then. */}
+        <nav className="ml-4 hidden items-center gap-1 md:flex">
           {destinations.map((destination) => (
             <Tab key={destination.to} to={destination.to}>
               {t(destination.label)}
@@ -240,7 +256,7 @@ function Tab({ to, children }: { to: string; children: React.ReactNode }) {
     <NavLink
       to={to}
       className={({ isActive }) =>
-        `rounded-[9px] px-2.5 py-1 text-sm transition-colors ${
+        `rounded-[9px] px-2.5 py-1 text-sm whitespace-nowrap transition-colors ${
           isActive ? 'bg-accent-soft text-accent-2' : 'text-dim hover:bg-soft hover:text-text'
         }`
       }
@@ -255,7 +271,7 @@ function Tab({ to, children }: { to: string; children: React.ReactNode }) {
  *
  * A bar rather than a menu behind a button. A menu is a second thing to open
  * before you can go anywhere, and it brings state, a focus trap and a way to
- * be left open across a route change; this product has three or four screens,
+ * be left open across a route change; this product has three to six screens,
  * which fit across a phone as they are. It also puts them where the thumb
  * already is, which a menu button in the top corner never is.
  *
@@ -269,7 +285,7 @@ function BottomNav({ destinations }: { destinations: Destination[] }) {
   return (
     <nav
       aria-label={t('nav.sections')}
-      className="fixed inset-x-0 bottom-0 z-20 flex border-t border-line bg-raise pb-[env(safe-area-inset-bottom)] sm:hidden print:hidden"
+      className="fixed inset-x-0 bottom-0 z-20 flex border-t border-line bg-raise pb-[env(safe-area-inset-bottom)] md:hidden print:hidden"
     >
       {destinations.map(({ to, label, icon }) => {
         const Icon = ICON[icon]
@@ -278,7 +294,7 @@ function BottomNav({ destinations }: { destinations: Destination[] }) {
             key={to}
             to={to}
             // The whole cell is the target rather than the text inside it, so
-            // a destination is hit without aiming. Four of them still clear
+            // a destination is hit without aiming. Six of them still clear
             // the 44px minimum at 320px wide.
             className={({ isActive }) =>
               `flex min-h-14 min-w-0 flex-1 flex-col items-center justify-center gap-1 px-1 py-2 text-[11px] transition-colors ${

@@ -16,43 +16,54 @@ const resolve = (key: string): string | undefined =>
     | string
     | undefined
 
+const employee = { managesPeople: false, keepsThePay: false }
+const manager = { managesPeople: true, keepsThePay: false }
+const bookkeeper = { managesPeople: false, keepsThePay: true }
+/** Somebody who has every screen there is: a manager who keeps the pay too. */
+const everything = { managesPeople: true, keepsThePay: true }
+
 describe('destinations', () => {
   it('gives an employee their own screens and nothing else', () => {
-    expect(destinations(false).map((d) => d.to)).toEqual(['/day', '/calendar', '/privacy'])
+    expect(destinations(employee).map((d) => d.to)).toEqual(['/day', '/calendar', '/privacy'])
   })
 
   it('gives a manager the team screens as well, in reading order', () => {
-    expect(destinations(true).map((d) => d.to)).toEqual(['/day', '/team', '/month', '/calendar', '/privacy'])
+    expect(destinations(manager).map((d) => d.to)).toEqual(['/day', '/team', '/month', '/calendar', '/privacy'])
+  })
+
+  it('gives the pay to whoever keeps it, by the privilege and not by the role', () => {
+    expect(destinations(bookkeeper).map((d) => d.to)).toEqual(['/day', '/pay', '/calendar', '/privacy'])
+    expect(destinations(manager).map((d) => d.to)).not.toContain('/pay')
   })
 
   it('names every destination with a string the product actually has', () => {
     // A missing key renders as the key itself: `nav.myDay` in the tab bar,
     // which looks like a bug nobody filed rather than like a missing string.
-    for (const destination of destinations(true)) {
+    for (const destination of destinations(everything)) {
       expect(resolve(destination.label), destination.label).toBeTypeOf('string')
     }
   })
 
-  it('keeps the labels short enough for a bar four cells wide', () => {
-    // At 390px a cell is about 90px, which holds roughly twelve characters at
-    // 11px. The screen headings are longer than that on purpose - "What is
-    // stored about you" - and this is what keeps one from being used as a tab
-    // name again.
-    for (const destination of destinations(true)) {
-      expect(resolve(destination.label)!.length, destination.label).toBeLessThanOrEqual(12)
+  it('keeps the labels short enough for a bar six cells wide', () => {
+    // At 320px a cell of six is 53px, which holds eight characters at 11px
+    // and not nine. The screen headings are longer than that on purpose -
+    // "What is stored about you" - and this is what keeps one from being used
+    // as a tab name again.
+    for (const destination of destinations(everything)) {
+      expect(resolve(destination.label)!.length, destination.label).toBeLessThanOrEqual(8)
     }
   })
 
   it('fits the phone bar', () => {
     // The bottom bar divides the width between the destinations. At 320px -
-    // the narrowest phone this product claims to work on - five cells are
-    // 64px each, which still clears the 44px minimum target; a sixth would
-    // not, and would have to become something other than a flat bar.
-    expect(destinations(true).length).toBeLessThanOrEqual(5)
+    // the narrowest phone this product claims to work on - six cells are 53px
+    // each, which clears the 44px minimum target; seven would be 45px with no
+    // room for a word, and would have to become something other than a flat bar.
+    expect(destinations(everything).length).toBeLessThanOrEqual(6)
   })
 
   it('leads every destination somewhere different', () => {
-    const routes = destinations(true).map((d) => d.to)
+    const routes = destinations(everything).map((d) => d.to)
     expect(new Set(routes).size).toBe(routes.length)
   })
 })
