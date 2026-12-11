@@ -172,6 +172,11 @@ impl Person {
         format!("{} {}", self.first, self.last)
     }
 
+    /// Whether this is the bookkeeper, the one holder of the finance privilege.
+    fn keeps_the_pay(&self) -> bool {
+        self.email().starts_with(&format!("{BOOKKEEPER}@"))
+    }
+
     /// The agent's bearer token. Fixed like the password, and for the same
     /// reason - and it means a real kasl can be pointed at the demo.
     fn token(&self) -> String {
@@ -361,22 +366,32 @@ const BREAK_REASONS: [&str; 5] = ["Lunch", "School run", "Dentist", "Walk", "Err
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct Account {
     pub role: UserRole,
+    /// Whether they keep the team's pay (ADR 0033): what sets the bookkeeper
+    /// apart from the employee, whose role is the same.
+    pub finance: bool,
     pub email: String,
     pub display_name: String,
 }
 
-/// One of each role, in the order a visitor would try them: the manager's
-/// dashboard is what the demo exists to show, so it is not last.
+/// One of each role and the bookkeeper, in the order a visitor would try them:
+/// the manager's dashboard is what the demo exists to show, so it is not last.
 pub fn showcase() -> Vec<Account> {
-    [UserRole::Manager, UserRole::Employee, UserRole::Admin]
-        .into_iter()
-        .filter_map(|role| TEAM.iter().find(|person| person.role == role))
-        .map(|person| Account {
-            role: person.role,
-            email: person.email(),
-            display_name: person.display_name(),
-        })
-        .collect()
+    let of_role = |role: UserRole| TEAM.iter().find(move |person| person.role == role && !person.keeps_the_pay());
+    [
+        of_role(UserRole::Manager),
+        of_role(UserRole::Employee),
+        TEAM.iter().find(|person| person.keeps_the_pay()),
+        of_role(UserRole::Admin),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|person| Account {
+        role: person.role,
+        finance: person.keeps_the_pay(),
+        email: person.email(),
+        display_name: person.display_name(),
+    })
+    .collect()
 }
 
 /// What the database says about itself before the demo touches it.
@@ -495,10 +510,16 @@ fn demo_pay() -> Vec<DemoTerms> {
     raise.weeks_ago = 3;
     raise.days_later = 2;
     raise.version.note = Some("Annual review".to_string());
+    // A raise already recorded and not yet in force: what the list of people
+    // shows beside the terms of today.
+    let mut agreed = hired("daniel.okafor", Basis::Monthly, "6500", "EUR", OvertimeWire::default());
+    agreed.weeks_ago = -3;
+    agreed.version.note = Some("Agreed at the annual review".to_string());
 
     vec![
         first,
         raise,
+        agreed,
         hired(
             "priya.raman",
             Basis::Daily,
@@ -748,7 +769,7 @@ pub async fn seed(pool: &PgPool, now: DateTime<Utc>) -> Result<Seeded> {
         .bind(person.role)
         .bind(&password_hash)
         .bind(person.department.and_then(department_id))
-        .bind(person.email().starts_with(&format!("{BOOKKEEPER}@")))
+        .bind(person.keeps_the_pay())
         .fetch_one(&mut *tx)
         .await
         .with_context(|| format!("failed to create the account for {}", person.display_name()))?;
@@ -774,7 +795,7 @@ pub async fn seed(pool: &PgPool, now: DateTime<Utc>) -> Result<Seeded> {
         .expect("the team has an administrator");
     let bookkeeper = TEAM
         .iter()
-        .position(|person| person.email().starts_with(&format!("{BOOKKEEPER}@")))
+        .position(Person::keeps_the_pay)
         .map(|index| user_ids[index])
         .expect("the team has a bookkeeper");
     let seed_monday = now.date_naive() - Duration::days(i64::from(now.date_naive().weekday().num_days_from_monday()));
@@ -1831,18 +1852,25 @@ mod tests {
         for pattern in Pattern::ALL {
             assert!(TEAM.iter().any(|person| person.pattern == Some(pattern)), "nobody is {pattern:?}");
         }
-        assert_eq!(showcase().len(), 3, "one account of each role to try");
-        assert_eq!(showcase()[0].role, UserRole::Manager, "the manager's dashboard is what the demo is for");
+        let offered: Vec<(UserRole, bool)> = showcase().iter().map(|account| (account.role, account.finance)).collect();
+        assert_eq!(
+            offered,
+            [
+                // The manager's dashboard is what the demo is for.
+                (UserRole::Manager, false),
+                (UserRole::Employee, false),
+                (UserRole::Employee, true),
+                (UserRole::Admin, false),
+            ],
+            "one account of each role to try, and whoever keeps the pay"
+        );
     }
 
     #[test]
     fn the_pay_is_kept_by_somebody_the_role_does_not_explain() {
         // The privilege apart from the role is what the demo shows of it: an
         // employee by role keeps the pay, and the administrator does not.
-        let keeper = TEAM
-            .iter()
-            .find(|person| person.email().starts_with(&format!("{BOOKKEEPER}@")))
-            .expect("the bookkeeper is in the team");
+        let keeper = TEAM.iter().find(|person| person.keeps_the_pay()).expect("the bookkeeper is in the team");
         assert_eq!(keeper.role, UserRole::Employee);
         assert!(keeper.department.is_none(), "she keeps the pay from outside the departments");
         assert!(keeper.pattern.is_none(), "and nobody tracks her");

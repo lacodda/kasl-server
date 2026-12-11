@@ -363,11 +363,17 @@ async fn serve(pool: sqlx::PgPool, config: config::Config) -> Result<()> {
 fn print_demo_logins() {
     println!("\n  This is a demo: a fictional team, nothing here is real. Sign in as\n");
     for account in demo::showcase() {
-        let role = serde_json::to_value(account.role)
-            .ok()
-            .and_then(|v| v.as_str().map(str::to_owned))
-            .unwrap_or_default();
-        println!("      {role:<9} {:<32} {}", account.email, account.display_name);
+        // The bookkeeper is an employee by role: what she is there to show is
+        // what the role does not say.
+        let role = if account.finance {
+            "bookkeeper".to_string()
+        } else {
+            serde_json::to_value(account.role)
+                .ok()
+                .and_then(|v| v.as_str().map(str::to_owned))
+                .unwrap_or_default()
+        };
+        println!("      {role:<11} {:<32} {}", account.email, account.display_name);
     }
     println!("\n  with the password `{}`. The same password opens every account.\n", demo::PASSWORD);
 }

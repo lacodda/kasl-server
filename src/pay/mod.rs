@@ -16,14 +16,17 @@
 //! then on it is what the close froze (ADR 0032).
 //!
 //! Each person reads their own. Everybody's is read and written by whoever
-//! holds the finance privilege, and by no role on its own - not a
+//! holds the finance privilege - one person at a time, or the team at once
+//! (ADR 0034) - and by no role on its own - not a
 //! department's manager, who sees the days, and not an administrator, who
 //! runs the installation (ADR 0033).
 
 pub mod access;
 pub mod accrual;
 pub mod adjustment;
+pub mod bulk;
 pub mod overtime;
+pub mod overview;
 pub mod period;
 pub mod piece;
 pub mod terms;

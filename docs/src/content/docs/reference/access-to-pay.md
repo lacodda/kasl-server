@@ -7,7 +7,8 @@ Everybody's money - [pay terms](/kasl-server/reference/pay-terms/),
 [accruals](/kasl-server/reference/accruals/),
 [piecework](/kasl-server/reference/piecework/),
 [bonuses and deductions](/kasl-server/reference/bonuses-and-deductions/) and
-[pay periods](/kasl-server/reference/pay-periods/) - is read and written by the
+[pay periods](/kasl-server/reference/pay-periods/), one person at a time or
+[the team at once](/kasl-server/reference/the-teams-pay/) - is read and written by the
 people holding the **finance privilege**, and by nobody else. Each person still
 reads their own under `/me`.
 
@@ -78,7 +79,14 @@ you](/kasl-server/concepts/what-the-server-stores-about-you/) names every active
 holder in `pay_visible_to`, with their role beside the name, on the web page
 and on the agent's copy that kasl prints. `GET /api/v1/auth/me` answers
 `finance` for the person signed in, and the administrators' list of people
-under `/users` has a `finance` column.
+under `/users` has a `finance` column. Beside `finance`, `may_give_finance`
+says whether the rules above let them give it right now.
+
+**Everybody is told when the list changes**: every active person gets a
+[notification](/kasl-server/reference/what-you-are-told/) that somebody can now
+read their pay, or no longer can, with everybody who can after the change. It
+does not matter how the list came to change - given or withdrawn here, a
+holder's account deactivated or brought back.
 
 ## Upgrading to 0.36
 

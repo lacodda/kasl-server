@@ -736,6 +736,43 @@ pub struct Total {
     pub overtime_seconds: i64,
 }
 
+/// Several people's totals added up, currency by currency.
+///
+/// Added from the amounts as written, which are exact: every one is already
+/// rounded, so the sum is the sum of what the people's own pages show.
+pub fn added_up<'a>(each: impl IntoIterator<Item = &'a Total>) -> Vec<Total> {
+    // Written by `terms::written` a moment ago. A sum that quietly left one
+    // out would be a wrong total, so one that cannot be read is not skipped.
+    let exact = |amount: &str| Decimal::from_str_exact(amount).expect("a total is written as an exact decimal");
+    let mut sums: Vec<(String, Sums)> = Vec::new();
+    for total in each {
+        let sum = sums_of(&mut sums, &total.currency);
+        sum.amount += exact(&total.amount);
+        sum.piece_amount += exact(&total.piece_amount);
+        sum.bonus_amount += exact(&total.bonus_amount);
+        sum.deduction_amount += exact(&total.deduction_amount);
+        sum.worked_seconds += total.worked_seconds;
+        sum.overtime_seconds += total.overtime_seconds;
+    }
+    totals_of(sums)
+}
+
+/// The sums as the API writes them, in the order of their currencies.
+fn totals_of(mut sums: Vec<(String, Sums)>) -> Vec<Total> {
+    sums.sort_by(|a, b| a.0.cmp(&b.0));
+    sums.into_iter()
+        .map(|(currency, sums)| Total {
+            amount: terms::written(sums.amount, &currency),
+            piece_amount: terms::written(sums.piece_amount, &currency),
+            bonus_amount: terms::written(sums.bonus_amount, &currency),
+            deduction_amount: terms::written(sums.deduction_amount, &currency),
+            currency,
+            worked_seconds: sums.worked_seconds,
+            overtime_seconds: sums.overtime_seconds,
+        })
+        .collect()
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct NotAccrued {
     /// Seconds worked on dates with no terms in force.
@@ -845,7 +882,6 @@ pub fn summarize(user_id: Uuid, range: &Range, figures: Figures, task_names: &Ha
             adjustment::Kind::Deduction => sums.deduction_amount += entry.amount,
         }
     }
-    totals.sort_by(|a, b| a.0.cmp(&b.0));
 
     Accruals {
         user_id,
@@ -865,18 +901,7 @@ pub fn summarize(user_id: Uuid, range: &Range, figures: Figures, task_names: &Ha
             })
             .collect(),
         days: figures.days.into_iter().map(DayView::from_accrual).collect(),
-        totals: totals
-            .into_iter()
-            .map(|(currency, sums)| Total {
-                amount: terms::written(sums.amount, &currency),
-                piece_amount: terms::written(sums.piece_amount, &currency),
-                bonus_amount: terms::written(sums.bonus_amount, &currency),
-                deduction_amount: terms::written(sums.deduction_amount, &currency),
-                currency,
-                worked_seconds: sums.worked_seconds,
-                overtime_seconds: sums.overtime_seconds,
-            })
-            .collect(),
+        totals: totals_of(totals),
         not_accrued,
         closed_periods,
     }

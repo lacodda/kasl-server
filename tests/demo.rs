@@ -39,8 +39,7 @@ async fn signed_in(server: &TestServer, email: &str) -> String {
 }
 
 /// The demo's keeper of the pay: an employee by role, holding the finance
-/// privilege (ADR 0033). Not among the accounts offered to try - nothing on
-/// screen is hers until the pay has screens.
+/// privilege (ADR 0033), and the fourth of the accounts offered to try.
 const BOOKKEEPER: &str = "ana.lindqvist@example.com";
 
 fn showcased(role: UserRole) -> String {
@@ -153,7 +152,7 @@ async fn every_showcased_account_signs_in_and_is_who_it_says() {
     let Some((server, _)) = demo_server().await else { return };
 
     let accounts = demo::showcase();
-    assert_eq!(accounts.len(), 3);
+    assert_eq!(accounts.len(), 4);
     for account in accounts {
         let cookie = signed_in(&server, &account.email).await;
         let (status, me) = server.get_with_cookie("/api/v1/auth/me", Some(&cookie)).await;
@@ -161,6 +160,7 @@ async fn every_showcased_account_signs_in_and_is_who_it_says() {
         assert_eq!(me["email"], account.email);
         assert_eq!(me["display_name"], account.display_name);
         assert_eq!(me["role"], serde_json::to_value(account.role).unwrap());
+        assert_eq!(me["finance"], account.finance, "{me}");
     }
 }
 
@@ -172,7 +172,12 @@ async fn the_login_screen_can_list_the_accounts() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["password"], demo::PASSWORD);
     let accounts = body["accounts"].as_array().expect("a list of accounts");
-    assert_eq!(accounts.len(), 3);
+    assert_eq!(accounts.len(), 4);
+    assert_eq!(
+        accounts.iter().filter(|account| account["finance"] == true).count(),
+        1,
+        "the bookkeeper: {body}"
+    );
     assert_eq!(accounts[0]["role"], "manager", "the manager's dashboard is what the demo is for: {body}");
     for account in accounts {
         assert!(account["email"].as_str().unwrap().ends_with("@example.com"), "{account}");
@@ -827,7 +832,7 @@ async fn the_demo_timesheet_shows_leave_and_every_mark_on_any_day_of_the_week() 
 #[tokio::test]
 async fn the_demo_accrues_every_basis_and_every_rule() {
     let Some((server, seeded)) = demo_server().await else { return };
-    assert_eq!(seeded.pay_terms, 10, "nine people paid, one raised: {seeded:?}");
+    assert_eq!(seeded.pay_terms, 11, "nine people paid, one raised and one about to be: {seeded:?}");
     assert!(seeded.piece_work >= 3, "a rate and entries over it: {seeded:?}");
     let corrected: i64 = server.scalar("SELECT count(*) FROM piece_work WHERE corrects IS NOT NULL").await;
     assert_eq!(corrected, 1, "one entry corrected, so the history shows how");

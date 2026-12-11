@@ -30,6 +30,7 @@ use crate::{
     login::CurrentUser,
     model::UserRole,
     notifications::{self, NotificationKind},
+    pay::access,
     session,
 };
 
@@ -240,6 +241,7 @@ pub async fn update_user(
     // The account and, when the switch is thrown, the employment it implies -
     // together or not at all (ADR 0030).
     let mut tx = state.pool.begin().await?;
+    let pay_readers = access::holders(&mut tx).await?;
     let updated = sqlx::query(
         "UPDATE users SET
              display_name = coalesce($2, display_name),
@@ -273,6 +275,9 @@ pub async fn update_user(
             employment_version = Some(employment::write(&mut *tx, target, &version, Some(user.user_id)).await?);
         }
     }
+    // A holder of the finance privilege who leaves stops reading the pay, and
+    // one who comes back starts again: everybody is told (ADR 0034).
+    access::tell(&mut tx, &pay_readers).await?;
     tx.commit().await?;
 
     // Deactivation and a password change both mean the old sessions should not

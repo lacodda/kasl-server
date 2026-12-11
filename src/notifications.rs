@@ -79,6 +79,10 @@ pub enum NotificationKind {
     #[serde(rename = "report.returned")]
     #[sqlx(rename = "report.returned")]
     ReportReturned,
+    /// Who can read and record your pay changed (ADR 0034).
+    #[serde(rename = "pay_access.changed")]
+    #[sqlx(rename = "pay_access.changed")]
+    PayAccessChanged,
 }
 
 /// The machine a notice is about.
@@ -151,6 +155,31 @@ pub struct ReturnedFact {
     pub reason: Option<String>,
 }
 
+/// Which way somebody's access to pay went.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PayAccessChange {
+    Granted,
+    /// Withdrawn by a holder, or ended with the account it stood on: from
+    /// where the reader stands the two are one fact.
+    Withdrawn,
+}
+
+/// A change in who can read and record everybody's pay.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PayAccessFact {
+    /// Whose access changed.
+    pub id: Uuid,
+    /// Their name, as it was when the person was told.
+    pub name: String,
+    pub change: PayAccessChange,
+    /// Everybody who could after the change, in the words the privacy
+    /// manifest names them with.
+    pub holders: Vec<String>,
+    /// Whether the person told is the one whose access changed.
+    pub yours: bool,
+}
+
 /// The facts a notice was made from, stored as its `payload`.
 ///
 /// One field is set, the one its kind names. A struct of options rather than
@@ -170,6 +199,8 @@ pub struct Facts {
     pub approved: Option<ApprovedFact>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub returned: Option<ReturnedFact>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pay_access: Option<PayAccessFact>,
 }
 
 // Writing -----------------------------------------------------------------------
@@ -238,6 +269,34 @@ pub async fn privacy_changed(conn: &mut PgConnection, from: PrivacyLevel, to: Pr
         .bind(sqlx::types::Json(&facts))
         .execute(conn)
         .await?;
+    Ok(written.rows_affected())
+}
+
+/// Tells everybody active that somebody can now read and record their pay, or
+/// no longer can.
+///
+/// Everybody, because the privilege reaches the whole installation
+/// (ADR 0033): each of them reads the same list of names in the privacy
+/// manifest, and a list that grows without a word is one nobody can rely on.
+/// The person whose access it is hears it as theirs. `fact.yours` is set here,
+/// per reader. Returns how many were told.
+pub async fn pay_access_changed(conn: &mut PgConnection, fact: &PayAccessFact) -> Result<u64, sqlx::Error> {
+    let told = |yours: bool| {
+        sqlx::types::Json(Facts {
+            pay_access: Some(PayAccessFact { yours, ..fact.clone() }),
+            ..Facts::default()
+        })
+    };
+    let written = sqlx::query(
+        "INSERT INTO notifications (user_id, kind, payload)
+         SELECT id, 'pay_access.changed', CASE WHEN id = $1 THEN $2::jsonb ELSE $3::jsonb END
+         FROM users WHERE active",
+    )
+    .bind(fact.id)
+    .bind(told(true))
+    .bind(told(false))
+    .execute(conn)
+    .await?;
     Ok(written.rows_affected())
 }
 
@@ -375,7 +434,9 @@ fn where_to_look(kind: NotificationKind, facts: &Facts) -> String {
         // usually the rest.
         NotificationKind::ReportApproved => facts.approved.as_ref().and_then(|approved| approved.days.first()).map(|day| day.date),
         NotificationKind::ReportReturned => facts.returned.as_ref().map(|returned| returned.date),
-        NotificationKind::PrivacyChanged => return "/privacy".to_string(),
+        // The manifest is where both are read in full: what is kept, and who
+        // can read the pay.
+        NotificationKind::PrivacyChanged | NotificationKind::PayAccessChanged => return "/privacy".to_string(),
         NotificationKind::AgentIssued | NotificationKind::AgentRevoked => return "/notifications".to_string(),
     };
     match date {
@@ -411,6 +472,7 @@ pub fn words(id: i64, kind: NotificationKind, facts: &Facts) -> (String, String)
                 crate::privacy::summary_for(privacy.to)
             ),
         ),
+        (NotificationKind::PayAccessChanged, Facts { pay_access: Some(access), .. }) => pay_access_words(access),
         (NotificationKind::NoteAdded, Facts { note: Some(note), .. }) => (
             format!("{} left a note on your day of {}", note.author, note.date),
             match &note.text {
@@ -464,6 +526,38 @@ fn alert_words(alert: &AlertPayload) -> (String, String) {
         AlertRule::NoAgentData => (
             "Your manager was told your machines went quiet".to_string(),
             format!("Nothing had arrived from any of your machines for {}.", span(alert.observed_seconds)),
+        ),
+    }
+}
+
+fn pay_access_words(access: &PayAccessFact) -> (String, String) {
+    // Semicolons, because a name may carry its role after a comma: "Mark
+    // Fisher, an administrator".
+    let holders = access.holders.join("; ");
+    match (access.change, access.yours) {
+        (PayAccessChange::Granted, true) => (
+            "You can now read and record everybody's pay".to_string(),
+            "The Pay section of the web UI is open to you. Everybody here has been told, and every time you open somebody's pay it is recorded.".to_string(),
+        ),
+        (PayAccessChange::Granted, false) => (
+            format!("{} can now read your pay", access.name),
+            format!("They can read and record everybody's pay on this server. Who can now: {holders}."),
+        ),
+        (PayAccessChange::Withdrawn, true) => (
+            "You can no longer read everybody's pay".to_string(),
+            if access.holders.is_empty() {
+                "Your own is still yours to read.".to_string()
+            } else {
+                format!("Your own is still yours to read. Who can read it now: {holders}.")
+            },
+        ),
+        (PayAccessChange::Withdrawn, false) => (
+            format!("{} can no longer read your pay", access.name),
+            if access.holders.is_empty() {
+                "Nobody else here can, until somebody is given access.".to_string()
+            } else {
+                format!("Who still can: {holders}.")
+            },
         ),
     }
 }

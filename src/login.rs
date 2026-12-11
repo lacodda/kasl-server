@@ -37,6 +37,9 @@ pub struct Identity {
     pub role: UserRole,
     /// Whether they may read and write other people's money (ADR 0033).
     pub finance: bool,
+    /// Whether they may give that to somebody now: they hold it, or they
+    /// administer an installation where nobody active does.
+    pub may_give_finance: bool,
 }
 
 /// An authenticated person, taken as a handler argument.
@@ -209,6 +212,7 @@ pub async fn me(State(state): State<AppState>, user: CurrentUser) -> Result<impl
         display_name,
         role: user.role,
         finance: user.finance,
+        may_give_finance: crate::pay::access::may_give(&state.pool, &user).await?,
     }))
 }
 

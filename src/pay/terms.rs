@@ -15,6 +15,8 @@
 //! Which version applies to a date is [`in_force`], and nothing else may answer
 //! that question: every accrual computed from here on asks it.
 
+use std::collections::HashMap;
+
 use axum::{
     Json,
     extract::{Path, State},
@@ -60,7 +62,7 @@ pub enum Basis {
 pub const RATE_SCALE: u32 = 4;
 
 /// Digits before the decimal point the column holds: `numeric(18, 4)`.
-const RATE_INTEGER_DIGITS: u32 = 14;
+pub(super) const RATE_INTEGER_DIGITS: u32 = 14;
 
 /// The longest note a version may carry, as the column checks it.
 const NOTE_MAX_CHARS: usize = 500;
@@ -185,7 +187,7 @@ pub struct History {
 }
 
 /// One version as the API answers it.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct VersionView {
     pub id: i64,
     pub effective_from: NaiveDate,
@@ -201,8 +203,29 @@ pub struct VersionView {
     pub recorded_by: Recorder,
 }
 
+impl VersionView {
+    /// `version` among the person's `versions`, as it stands on `today`.
+    pub fn of(version: &Version, versions: &[Version], today: NaiveDate) -> Self {
+        Self {
+            id: version.id,
+            effective_from: version.effective_from,
+            basis: version.basis,
+            rate: written(version.rate, &version.currency),
+            currency: version.currency.clone(),
+            note: version.note.clone(),
+            overtime: version.overtime.to_wire(),
+            state: history::standing(version, versions, today),
+            recorded_at: version.recorded_at,
+            recorded_by: Recorder {
+                id: version.recorded_by,
+                name: version.recorded_by_name.clone(),
+            },
+        }
+    }
+}
+
 /// Who entered a version.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct Recorder {
     pub id: Uuid,
     pub name: String,
@@ -295,8 +318,17 @@ where
 
 /// Every version of a person's terms, newest start first.
 pub async fn versions_of(pool: &PgPool, user_id: Uuid) -> Result<Vec<Version>, ApiError> {
+    Ok(versions_for(pool, &[user_id]).await?.remove(&user_id).unwrap_or_default())
+}
+
+/// Every version of several people's terms, each person's newest start first.
+/// Somebody without terms is not in the answer.
+pub async fn versions_for<'c, E>(executor: E, users: &[Uuid]) -> Result<HashMap<Uuid, Vec<Version>>, ApiError>
+where
+    E: sqlx::PgExecutor<'c>,
+{
     // The overtime columns are read by `Overtime`'s own `FromRow`, by name.
-    let versions = sqlx::query_as(
+    let versions: Vec<Version> = sqlx::query_as(
         "SELECT t.id, t.user_id, t.effective_from, t.basis, t.rate, t.currency, t.note,
                 t.recorded_by, r.display_name AS recorded_by_name, t.recorded_at,
                 t.daily_after_hours, t.daily_multiplier, t.daily_then_after_hours, t.daily_then_multiplier,
@@ -304,13 +336,17 @@ pub async fn versions_of(pool: &PgPool, user_id: Uuid) -> Result<Vec<Version>, A
                 t.rest_day_multiplier
          FROM pay_terms t
          JOIN users r ON r.id = t.recorded_by
-         WHERE t.user_id = $1
+         WHERE t.user_id = ANY($1)
          ORDER BY t.effective_from DESC, t.id DESC",
     )
-    .bind(user_id)
-    .fetch_all(pool)
+    .bind(users)
+    .fetch_all(executor)
     .await?;
-    Ok(versions)
+    let mut by_person: HashMap<Uuid, Vec<Version>> = HashMap::new();
+    for version in versions {
+        by_person.entry(version.user_id).or_default().push(version);
+    }
+    Ok(by_person)
 }
 
 /// A person's history as the API answers it.
@@ -320,24 +356,7 @@ pub async fn history(pool: &PgPool, user_id: Uuid) -> Result<History, ApiError> 
     Ok(History {
         user_id,
         as_of: today,
-        versions: versions
-            .iter()
-            .map(|version| VersionView {
-                id: version.id,
-                effective_from: version.effective_from,
-                basis: version.basis,
-                rate: written(version.rate, &version.currency),
-                currency: version.currency.clone(),
-                note: version.note.clone(),
-                overtime: version.overtime.to_wire(),
-                state: history::standing(version, &versions, today),
-                recorded_at: version.recorded_at,
-                recorded_by: Recorder {
-                    id: version.recorded_by,
-                    name: version.recorded_by_name.clone(),
-                },
-            })
-            .collect(),
+        versions: versions.iter().map(|version| VersionView::of(version, &versions, today)).collect(),
     })
 }
 

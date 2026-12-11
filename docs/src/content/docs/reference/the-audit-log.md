@@ -46,7 +46,11 @@ correction, the version it corrects. Somebody with
 [access to pay](/kasl-server/reference/access-to-pay/) reading somebody else's
 terms is `pay_terms.viewed`, and somebody else's
 [accruals](/kasl-server/reference/accruals/) `accruals.viewed`, with the range
-read; reading your own is not recorded. [Piecework](/kasl-server/reference/piecework/)
+read; reading your own is not recorded. The [team's pay](/kasl-server/reference/the-teams-pay/)
+read at once is one `pay_overview.viewed` with the range and the number of
+people, and no `target_id`: to find everybody who saw one person's pay, look at
+it beside the entries about that person. A change made for several people is an
+entry for each, with `people` saying how many it reached. [Piecework](/kasl-server/reference/piecework/)
 is the same: `piece_rate.recorded` names the unit, its start and currency,
 `piece_work.recorded` the entry, its date, unit and task and what it corrects,
 and reading somebody else's is `piece_rates.viewed` and `piece_work.viewed`.

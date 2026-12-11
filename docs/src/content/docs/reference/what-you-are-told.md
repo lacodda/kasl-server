@@ -17,6 +17,7 @@ machine and in their own inbox.
 | `agent.issued` | A new token can report as you - from the admin screen or `KASL_AGENTS` | `agent`: `id`, `name` |
 | `agent.revoked` | A machine can no longer report as you | `agent`: `id`, `name` |
 | `privacy.changed` | What this server keeps about your days changed | `privacy`: `from`, `to` |
+| `pay_access.changed` | Somebody can now [read and record your pay](/kasl-server/reference/access-to-pay/), or no longer can | `pay_access`: `id`, `name`, `change` (`granted` or `withdrawn`), `holders`, `yours` |
 | `note.added` | A manager wrote a [note](/kasl-server/reference/notes-on-a-day/) on one of your days | `note`: `id`, `date`, `author`, `text` |
 | `report.approved` | A manager approved days you [reported](/kasl-server/reference/reports-and-approval/) - one notice for one approval, however many days it covered | `approved`: `reviewer`, `days` (each `date`, `kind`, `worked_seconds`) |
 | `report.returned` | A manager sent a day you reported back | `returned`: `id`, `date`, `reviewer`, `reason` |
@@ -41,6 +42,11 @@ A note's notice says who wrote it and on which day, and its `body` is the note
 itself. Once the note is withdrawn the notice is over, like an alert that
 resolved, and its `body` says only "The note was withdrawn." - the words are
 gone from the server, and `note.text` with them.
+
+A change in who can read the pay goes to everybody active, with the names of
+everybody who can after it: "Ana Lindqvist can now read your pay." The person
+whose access it is hears it as theirs - "You can now read and record
+everybody's pay" - and `yours` is `true` on that one.
 
 An approval names the days it covered with the figures each was approved at,
 which do not change if the day does later: "Approved as you reported them:

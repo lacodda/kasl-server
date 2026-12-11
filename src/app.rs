@@ -186,6 +186,12 @@ pub fn router_with(pool: PgPool, config: &Config, recorder: Arc<metrics::Recorde
         // (ADR 0033).
         .route("/users/{id}/finance", put(pay::access::set))
         .route("/finance/people", get(pay::access::people))
+        // The team's money at once: everybody's terms and what a range came
+        // to, and the same change made for several people together - all of
+        // them or none (ADR 0034).
+        .route("/finance/overview", get(pay::overview::show))
+        .route("/finance/pay-terms", post(pay::bulk::change_terms))
+        .route("/finance/adjustments", post(pay::bulk::record_adjustments))
         // How a person is paid: a history of versions, appended to and never
         // rewritten. The finance privilege's - a department's manager sees the
         // days, not the money (ADR 0027), and an administrator runs the

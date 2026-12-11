@@ -353,7 +353,7 @@ fn stored_at(level: PrivacyLevel) -> Vec<Stored> {
     // the question it raises.
     stored.push(Stored {
         what: "notifications",
-        detail: "what this server has told you - an alert about you, a note on one of your days, a day approved or returned, a machine added to or removed from your account, a change to this page - and how far you have read; readable by you alone",
+        detail: "what this server has told you - an alert about you, a note on one of your days, a day approved or returned, a machine added to or removed from your account, a change to who can read your pay, a change to this page - and how far you have read; readable by you alone",
     });
 
     // Listed at every level, like the notes: somebody with access to pay
@@ -510,7 +510,7 @@ async fn pay_visible_to(pool: &sqlx::PgPool) -> Result<Vec<String>, ApiError> {
 }
 
 /// One holder of the privilege, in the employee's words.
-fn pay_reader(name: &str, role: crate::model::UserRole) -> String {
+pub(crate) fn pay_reader(name: &str, role: crate::model::UserRole) -> String {
     match role {
         crate::model::UserRole::Admin => format!("{name}, an administrator"),
         crate::model::UserRole::Manager => format!("{name}, a manager"),

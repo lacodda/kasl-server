@@ -114,6 +114,7 @@ would have moved is frozen already.
 $ curl -H "Cookie: kasl_session=..." http://127.0.0.1:8080/api/v1/pay-periods/3
 {"id":3,"starts_on":"2026-11-01","ends_on":"2026-11-15",
  "closed_at":"2026-11-17T08:40:51Z","closed_by":{"id":"...","name":"Anna"},"reopened":null,
+ "totals":{"frozen":[{"currency":"USD","amount":"2380.00", "...":"..."}],"now":[{"currency":"USD","amount":"2672.00", "...":"..."}]},
  "people":[
    {"user_id":"...","name":"Tomas Verhoeven","email":"tomas@example.com",
     "frozen":{"totals":[{"currency":"USD","amount":"2380.00", "...":"..."}],"not_accrued":{"no_terms_seconds":0,"open_days":0,"no_rate_pieces":0}},
@@ -121,7 +122,7 @@ $ curl -H "Cookie: kasl_session=..." http://127.0.0.1:8080/api/v1/pay-periods/3
     "changed":true}]}
 ```
 
-Each person's `frozen` totals - what was written down at the close - and what
+`totals` is everybody's, added up by currency. Each person's `frozen` totals - what was written down at the close - and what
 the same dates come to `now`, from what is stored today. `changed` says the
 two differ: a day arrived late, or a day that was open has ended. The frozen
 figures stand; the difference is settled, if at all, by an entry in an open

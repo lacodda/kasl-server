@@ -49,6 +49,9 @@ anywhere else. An entry is corrected once: correcting it again is a `409`
 naming the correction, which is the one to correct. Neither the correction's
 date nor the corrected entry's may be in a closed pay period.
 
+The same bonus or deduction for several people is one request:
+[the team's pay](/kasl-server/reference/the-teams-pay/#a-bonus-or-a-deduction-for-several-people).
+
 ## Reading them
 
 ```console
@@ -72,5 +75,5 @@ accruals list only the counted ones.
 
 Recording one is `adjustment.recorded` in
 [the audit log](/kasl-server/reference/the-audit-log/), naming the entry, its
-date, kind and currency and what it corrects - never the amount; an
+date, kind and currency and what it corrects - never the amount; a
 holder reading somebody else's is `adjustments.viewed`.

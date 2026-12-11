@@ -120,6 +120,17 @@ fn money_routes(person: &str) -> Vec<(&'static str, String, Option<Value>)> {
             Some(json!({ "starts_on": "2026-01-01", "ends_on": "2026-01-31" })),
         ),
         ("GET", "/api/v1/finance/people".to_string(), None),
+        ("GET", format!("/api/v1/finance/overview?{range}"), None),
+        (
+            "POST",
+            "/api/v1/finance/pay-terms".to_string(),
+            Some(json!({ "people": [person], "effective_from": "2026-02-01", "change": { "percent": "5" } })),
+        ),
+        (
+            "POST",
+            "/api/v1/finance/adjustments".to_string(),
+            Some(json!({ "people": [person], "date": "2026-10-07", "kind": "bonus", "amount": "10", "currency": "USD", "note": "Release" })),
+        ),
     ]
 }
 
@@ -196,7 +207,8 @@ async fn an_employee_holding_it_keeps_everybody_s_pay_and_sees_nobody_s_days() {
     }
     let (status, terms) = server.get_with_cookie(&format!("/api/v1/users/{employee}/pay-terms"), Some(&books)).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(terms["versions"][0]["rate"], "20.00", "her write went in: {terms}");
+    assert_eq!(terms["versions"][1]["rate"], "20.00", "her write went in: {terms}");
+    assert_eq!(terms["versions"][0]["rate"], "21.00", "and so did the raise made for several: {terms}");
     assert_eq!(terms["versions"][0]["recorded_by"]["id"], bookkeeper.as_str(), "and is recorded as hers");
 
     // Her people: everybody, the deactivated too, and who holds the privilege.
@@ -502,4 +514,126 @@ async fn the_upgrade_changes_nobody_s_access_and_says_where_it_came_from() {
     assert!(details["reason"].as_str().unwrap().contains("administrator"), "{details}");
 
     db.drop().await;
+}
+
+/// What one person was told about who reads their pay, oldest first, as
+/// (title, body, whether it is about them).
+async fn told(server: &TestServer, cookie: &str) -> Vec<(String, String, bool)> {
+    let (status, inbox) = server.get_with_cookie("/api/v1/me/notifications", Some(cookie)).await;
+    assert_eq!(status, StatusCode::OK, "{inbox}");
+    let mut notices: Vec<(String, String, bool)> = inbox["notifications"]
+        .as_array()
+        .expect("the inbox lists notices")
+        .iter()
+        .filter(|notice| notice["kind"] == "pay_access.changed")
+        .map(|notice| {
+            (
+                notice["title"].as_str().unwrap().to_string(),
+                notice["body"].as_str().unwrap().to_string(),
+                notice["pay_access"]["yours"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    notices.reverse();
+    notices
+}
+
+#[tokio::test]
+async fn everybody_is_told_when_the_readers_of_their_pay_change() {
+    let Some(server) = TestServer::start().await else { return };
+    let admin = admin(&server).await;
+    let bookkeeper = employee_account(&server, &admin, BOOKKEEPER.0, BOOKKEEPER.1).await;
+    let books = signed_in(&server, BOOKKEEPER.0, BOOKKEEPER.1).await;
+    server.set_password(EMPLOYEE, PASSWORD).await;
+    let employee = signed_in(&server, EMPLOYEE, PASSWORD).await;
+    let admin_id = id_of(&server, ADMIN.0).await;
+
+    // Given by the administrator: the employee reads a name, the bookkeeper
+    // reads that it is theirs.
+    let (status, body) = set_finance(&server, &admin, &bookkeeper, true).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let (title, words, yours) = told(&server, &employee).await.remove(0);
+    assert_eq!((title.as_str(), yours), ("books can now read your pay", false));
+    assert!(words.ends_with("Who can now: books."), "{words}");
+    let (title, _, yours) = told(&server, &books).await.remove(0);
+    assert_eq!((title.as_str(), yours), ("You can now read and record everybody's pay", true));
+
+    // Asking for what stands already tells nobody; neither does a change to
+    // the account that leaves the list as it was.
+    let (status, _) = set_finance(&server, &books, &bookkeeper, true).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _, _) = server
+        .patch_with_cookie(&format!("/api/v1/users/{bookkeeper}"), Some(&admin), json!({ "display_name": "Ana Lindqvist" }))
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(told(&server, &employee).await.len(), 1);
+
+    // Handed on and taken back.
+    for finance in [true, false] {
+        let (status, body) = set_finance(&server, &books, &admin_id, finance).await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    }
+    let notices = told(&server, &employee).await;
+    assert_eq!(notices.len(), 3, "{notices:?}");
+    assert!(
+        notices[1].1.contains("Ana Lindqvist; admin@example.test, an administrator"),
+        "both holders, each with what they are: {notices:?}"
+    );
+    assert_eq!(notices[2].0, "admin@example.test can no longer read your pay");
+    assert_eq!(notices[2].1, "Who still can: Ana Lindqvist.");
+
+    // A holder who leaves stops reading it, and one brought back starts
+    // again: the switch on the account tells as the route does.
+    for (active, title) in [
+        (false, "Ana Lindqvist can no longer read your pay"),
+        (true, "Ana Lindqvist can now read your pay"),
+    ] {
+        let (status, _, body) = server
+            .patch_with_cookie(&format!("/api/v1/users/{bookkeeper}"), Some(&admin), json!({ "active": active }))
+            .await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+        assert_eq!(told(&server, &employee).await.last().unwrap().0, title);
+    }
+    assert_eq!(told(&server, &employee).await[3].1, "Nobody else here can, until somebody is given access.");
+
+    // And so does a seed in the environment that activates the account.
+    server.execute("UPDATE users SET active = false WHERE email = 'books@example.test'").await;
+    server.add_agent(BOOKKEEPER.0, "books-laptop-token-0123456789").await;
+    let notices = told(&server, &employee).await;
+    assert_eq!(notices.len(), 6, "{notices:?}");
+    assert_eq!(notices[5].0, "Ana Lindqvist can now read your pay");
+
+    // A machine is told in the same words.
+    let (status, queue) = server
+        .get_with_header("/api/v1/agent/notifications", Some(&format!("Bearer {}", server.token)))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{queue}");
+    assert!(
+        queue["notifications"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|notice| notice["kind"] == "pay_access.changed" && notice["title"] == "books can now read your pay"),
+        "{queue}"
+    );
+}
+
+#[tokio::test]
+async fn the_ui_is_told_whether_the_access_is_theirs_to_give() {
+    let Some(server) = TestServer::start().await else { return };
+    let admin = admin(&server).await;
+    let bookkeeper = employee_account(&server, &admin, BOOKKEEPER.0, BOOKKEEPER.1).await;
+    let books = signed_in(&server, BOOKKEEPER.0, BOOKKEEPER.1).await;
+    let may_give = async |cookie: &str| {
+        let (status, me) = server.get_with_cookie("/api/v1/auth/me", Some(cookie)).await;
+        assert_eq!(status, StatusCode::OK, "{me}");
+        (me["finance"].as_bool().unwrap(), me["may_give_finance"].as_bool().unwrap())
+    };
+
+    assert_eq!(may_give(&admin).await, (false, true), "nobody holds it: an administrator starts it");
+    assert_eq!(may_give(&books).await, (false, false));
+    let (status, _) = set_finance(&server, &admin, &bookkeeper, true).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(may_give(&admin).await, (false, false), "somebody does, and it is theirs to give");
+    assert_eq!(may_give(&books).await, (true, true));
 }

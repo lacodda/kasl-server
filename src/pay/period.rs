@@ -31,7 +31,7 @@
 //! Only the last close can be reopened, with a reason; the close and what it
 //! froze stay in the history.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use axum::{
     Json,
@@ -348,6 +348,25 @@ async fn people_in(pool: &PgPool, span: Span) -> Result<Vec<Uuid>, ApiError> {
     .bind(span.ends_on)
     .fetch_all(pool)
     .await?)
+}
+
+/// Everybody whose accruals over a range can come to anything: what
+/// [`people_in`] finds, and whoever has figures frozen in a close it reaches
+/// into. Anybody else has nothing there, and need not be derived to find out.
+pub async fn people_with_money(pool: &PgPool, from: NaiveDate, to: NaiveDate) -> Result<HashSet<Uuid>, ApiError> {
+    let mut people: HashSet<Uuid> = people_in(pool, Span { starts_on: from, ends_on: to }).await?.into_iter().collect();
+    let frozen: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT DISTINCT f.user_id
+         FROM pay_period_figures f
+         JOIN pay_period_closes c ON c.id = f.close_id
+         WHERE c.reopened_at IS NULL AND c.starts_on <= $2 AND c.ends_on >= $1",
+    )
+    .bind(from)
+    .bind(to)
+    .fetch_all(pool)
+    .await?;
+    people.extend(frozen);
+    Ok(people)
 }
 
 // The API ---------------------------------------------------------------------
@@ -802,8 +821,17 @@ pub struct CloseView {
     pub closed_by: Recorder,
     /// Absent while the close is in effect.
     pub reopened: Option<Reopened>,
+    /// Everybody's totals added up, currency by currency.
+    pub totals: PeriodTotals,
     /// In the order of their names.
     pub people: Vec<Person>,
+}
+
+/// What a close came to for everybody, as frozen and as it would come to now.
+#[derive(Debug, Serialize)]
+pub struct PeriodTotals {
+    pub frozen: Vec<Total>,
+    pub now: Vec<Total>,
 }
 
 fn summary_of(user_id: Uuid, span: Span, figures: Figures) -> Summary {
@@ -873,6 +901,10 @@ async fn detail(pool: &PgPool, id: i64) -> Result<CloseView, ApiError> {
                 reason,
             }),
             _ => None,
+        },
+        totals: PeriodTotals {
+            frozen: accrual::added_up(people.iter().flat_map(|person| &person.frozen.totals)),
+            now: accrual::added_up(people.iter().flat_map(|person| &person.now.totals)),
         },
         people,
     })

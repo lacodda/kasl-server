@@ -21,6 +21,7 @@ use sqlx::PgPool;
 use crate::{
     auth::hash_token,
     notifications::{self, NotificationKind},
+    pay::access,
     session::hash_password,
 };
 
@@ -68,6 +69,10 @@ pub async fn apply_seeds(pool: &PgPool, seeds: &[AgentSeed]) -> Result<()> {
         // The display name is the local part until someone sets a real one;
         // the admin UI will own this field later.
         let display_name = seed.email.split('@').next().unwrap_or(&seed.email);
+
+        // A seed activates its account, and a holder of the finance privilege
+        // brought back this way reads the pay again (ADR 0034).
+        let pay_readers = access::holders(&mut tx).await?;
 
         let user_id: uuid::Uuid = sqlx::query_scalar(
             "INSERT INTO users (email, display_name) VALUES ($1, $2)
@@ -118,6 +123,7 @@ pub async fn apply_seeds(pool: &PgPool, seeds: &[AgentSeed]) -> Result<()> {
                 .with_context(|| format!("failed to tell {} about their token", seed.email))?;
         }
 
+        access::tell(&mut tx, &pay_readers).await?;
         tx.commit().await?;
     }
 
@@ -148,6 +154,8 @@ pub async fn ensure_admin(pool: &sqlx::PgPool, email: &str, password: &str) -> R
     }
 
     let hash = hash_password(password)?;
+    let mut tx = pool.begin().await?;
+    let pay_readers = access::holders(&mut tx).await?;
     sqlx::query(
         "INSERT INTO users (email, display_name, role, password_hash, active)
          VALUES ($1, $1, 'admin', $2, true)
@@ -155,9 +163,11 @@ pub async fn ensure_admin(pool: &sqlx::PgPool, email: &str, password: &str) -> R
     )
     .bind(email)
     .bind(&hash)
-    .execute(pool)
+    .execute(&mut *tx)
     .await
     .context("failed to create the administrator")?;
+    access::tell(&mut tx, &pay_readers).await?;
+    tx.commit().await?;
 
     Ok(())
 }

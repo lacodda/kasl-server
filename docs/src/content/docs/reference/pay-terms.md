@@ -155,6 +155,8 @@ removed; the database refuses both, whatever a later handler might try.
   date over, and the one it corrects stays in the history as `superseded`. The
   history then says both what applied and what was entered by mistake - which
   is what a person disputing a month needs to read.
+- **A raise for several people** is one request that records a version for each
+  of them, all or none: [the team's pay](/kasl-server/reference/the-teams-pay/#new-terms-for-several-people).
 
 ## Who reads them
 
