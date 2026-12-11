@@ -92,6 +92,8 @@ export function Segment({ value, children, className, ...props }: SegmentProps) 
         // choice survives a screen with no shadows and a reader who does not
         // see the difference between two greys.
         'data-[checked]:bg-raise data-[checked]:font-semibold data-[checked]:text-text data-[checked]:shadow-lift',
+        // A contrast theme has no shadow and one grey: the system's selection.
+        'data-[checked]:forced-selected',
         'focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent',
         'data-[disabled]:cursor-not-allowed data-[disabled]:opacity-50',
         className,

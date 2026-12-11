@@ -261,10 +261,12 @@ export function Calendar({
                       'flex h-8 w-full items-center justify-center rounded-md text-sm tabular-nums',
                       'transition-colors',
                       'text-text data-[outside]:text-faint',
-                      'data-[in-range]:bg-accent-soft',
-                      'data-[selected]:bg-accent data-[selected]:font-medium data-[selected]:text-on-accent',
+                      'data-[in-range]:bg-accent-soft data-[in-range]:forced-edge',
+                      'data-[selected]:bg-accent data-[selected]:font-medium data-[selected]:text-on-accent data-[selected]:forced-selected',
                       'not-data-[selected]:not-aria-disabled:hover:bg-soft',
                       'not-data-[selected]:aria-[current=date]:font-medium not-data-[selected]:aria-[current=date]:text-accent',
+                      // Today in a contrast theme: a weight alone is not a mark.
+                      'not-data-[selected]:aria-[current=date]:forced-edge',
                       'focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent',
                       'aria-disabled:cursor-not-allowed aria-disabled:opacity-40',
                     )}

@@ -42,7 +42,7 @@ export const barChartVariants = cva('flex items-end gap-1 border-b border-chart-
   defaultVariants: { size: 'md' },
 })
 
-export const barVariants = cva('mx-auto w-3/5 max-w-6 rounded-t-xs', {
+export const barVariants = cva('mx-auto w-3/5 max-w-6 rounded-t-xs forced-datum', {
   variants: {
     tone: {
       accent: 'bg-accent',
@@ -54,7 +54,7 @@ export const barVariants = cva('mx-auto w-3/5 max-w-6 rounded-t-xs', {
       bad: 'bg-bad',
       /* The rest of the field, when one bar is the story: emphasis is the
        * most underused form in a chart of eight equal colours. */
-      muted: 'bg-line-2',
+      muted: 'bg-edge',
     },
   },
   defaultVariants: { tone: 'accent' },
@@ -113,7 +113,7 @@ export function BarChart({ bars, max, label, size, className, ...props }: BarCha
                * from a bar that did not render, and closing the gap up would
                * turn an absence into continuity - the one thing a trend must
                * not do. */
-              <div className="mx-auto h-1 w-3/5 max-w-6 rounded-t-xs border-x border-t border-line-2" />
+              <div className="mx-auto h-1 w-3/5 max-w-6 rounded-t-xs border-x border-t border-edge" />
             ) : (
               <div
                 className={cn(barVariants({ tone: bar.tone }))}
@@ -176,7 +176,7 @@ export function Baseline({ value, max, children, className, ...props }: Baseline
     >
       {/* The rule stops short of the label rather than running under it: a
         * hairline crossing its own caption reads as a strikethrough. */}
-      <div className="h-px flex-1 bg-chart-grid" />
+      <div className="h-px flex-1 bg-chart-grid forced-fill" />
       {children !== undefined && (
         <span className="shrink-0 text-2xs leading-none text-faint tabular-nums">{children}</span>
       )}
