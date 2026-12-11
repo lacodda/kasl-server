@@ -124,8 +124,9 @@ pub enum ChangeWire {
     Percent(String),
     /// The same amount added to each rate.
     Amount(AmountWire),
-    /// The same terms for everybody, whatever each had before.
-    Terms(TermsWire),
+    /// The same terms for everybody, whatever each had before. Boxed: with
+    /// three overtime rules it is several times the size of the other two.
+    Terms(Box<TermsWire>),
 }
 
 /// An amount to add to a rate.
@@ -293,7 +294,7 @@ fn apply(versions: &[Version], date: NaiveDate, change: &Change) -> Result<Offer
                 basis: current.basis,
                 rate: rate.ok_or(Misfit::OutOfRange)?.normalize(),
                 currency,
-                overtime: current.overtime.clone(),
+                overtime: current.overtime,
             }
         }
     };
