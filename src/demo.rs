@@ -914,7 +914,7 @@ pub async fn seed(pool: &PgPool, now: DateTime<Utc>) -> Result<Seeded> {
     // Pay periods over the history, and money by hand in them; then every
     // period that has ended is closed but the last, so a visitor finds
     // figures frozen, a period ready to close and the one under way.
-    let books = PayBooks::of(seed_monday - Duration::weeks(WEEKS), today);
+    let books = PayBooks::of(today);
     sqlx::query("UPDATE settings SET pay_period = $1, pay_periods_from = $2 WHERE singleton")
         .bind(books.kind)
         .bind(books.from)
@@ -985,7 +985,7 @@ pub async fn seed(pool: &PgPool, now: DateTime<Utc>) -> Result<Seeded> {
 /// How the demo cuts its dates into pay periods, and how far it closes them.
 struct PayBooks {
     kind: PeriodKind,
-    /// The first of the month the history starts in.
+    /// The start of the first period anybody worked in.
     from: chrono::NaiveDate,
     /// The end of the last period closed: the one before the last that has
     /// ended.
@@ -1000,9 +1000,17 @@ impl PayBooks {
     /// Half a month: twice a month is how much of the world pays, and over
     /// eight weeks it gives the most periods to look at - a month's salary
     /// cut in two, closed halves and an open one.
-    fn of(history_starts: chrono::NaiveDate, today: chrono::NaiveDate) -> Self {
+    ///
+    /// The schedule starts with the history's first weekday, not with its
+    /// month: a history that begins on the sixteenth would otherwise open with
+    /// a closed period nobody has a day in.
+    fn of(today: chrono::NaiveDate) -> Self {
         let kind = PeriodKind::HalfMonth;
-        let from = first_of_month(history_starts);
+        let mut first_worked = today - Duration::weeks(WEEKS);
+        while matches!(first_worked.weekday(), Weekday::Sat | Weekday::Sun) {
+            first_worked += Duration::days(1);
+        }
+        let from = period::containing(kind, first_of_month(first_worked), first_worked).starts_on;
         let current = period::containing(kind, from, today);
         let ended = period::containing(kind, from, current.starts_on - Duration::days(1));
         let closed_through = ended.starts_on - Duration::days(1);
@@ -1838,6 +1846,31 @@ mod tests {
         assert_eq!(keeper.role, UserRole::Employee);
         assert!(keeper.department.is_none(), "she keeps the pay from outside the departments");
         assert!(keeper.pattern.is_none(), "and nobody tracks her");
+    }
+
+    #[test]
+    fn every_closed_period_holds_somebodys_days_whatever_day_it_is_seeded_on() {
+        // A year of first starts: the boundary between two halves of a month
+        // falls somewhere else against the eight weeks on each of them.
+        let mut now = at("2026-12-11", "10:00:00");
+        for _ in 0..366 {
+            let today = now.date_naive();
+            let books = PayBooks::of(today);
+            let mut closed = period::open_periods(books.kind, books.from, books.from, books.closed_through);
+            assert!(closed.len() >= 2, "{today}: {closed:?}");
+            assert_eq!(closed.last().map(|last| last.ends_on), Some(books.closed_through), "{today}");
+            assert!(books.in_closed <= books.closed_through && books.in_open > books.closed_through, "{today}");
+            for (index, person) in TEAM.iter().enumerate() {
+                let Some(pattern) = person.pattern else { continue };
+                let days = days_for(person, pattern, index as u64, now);
+                closed.retain(|period| !days.iter().any(|day| day.date >= period.starts_on && day.date <= period.ends_on));
+                if closed.is_empty() {
+                    break;
+                }
+            }
+            assert!(closed.is_empty(), "{today}: nobody has a day in {closed:?}");
+            now += Duration::days(1);
+        }
     }
 
     #[test]

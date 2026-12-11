@@ -949,7 +949,8 @@ async fn the_demo_closes_its_periods_but_the_last_and_pays_by_hand() {
     assert_eq!(mine["totals"][0]["bonus_amount"], "250.00");
 
     // A closed period reads the same now as when it was closed: nothing on
-    // the demo arrives late.
+    // the demo arrives late. The first on the ribbon, which the history only
+    // just reaches into.
     let close = &ribbon["periods"][0]["close"]["id"];
     let (status, detail) = server.get_with_cookie(&format!("/api/v1/pay-periods/{close}"), Some(&books)).await;
     assert_eq!(status, StatusCode::OK, "{detail}");
