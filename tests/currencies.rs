@@ -216,7 +216,7 @@ async fn a_rate_entered_for_a_closed_period_moves_no_money() {
     assert_eq!(detail["totals"]["frozen_in_base"]["amount"], "80.00");
 
     let recorded: Value = server
-        .scalar("SELECT detail FROM audit_log WHERE action = 'exchange_rate.recorded' ORDER BY id DESC LIMIT 1")
+        .scalar("SELECT details FROM audit_log WHERE action = 'exchange_rate.recorded' ORDER BY id DESC LIMIT 1")
         .await;
     assert_eq!(recorded["worth"], "0.8", "a rate is nobody's pay, so the log says it: {recorded}");
     server.close().await;
