@@ -412,7 +412,9 @@ pub async fn change_terms(State(state): State<AppState>, user: CurrentUser, Json
                     note: note.clone(),
                     overtime: offer.overtime,
                 };
-                row.version = Some(terms::write(&mut *tx, target.id, &version, user.user_id).await?);
+                let id = terms::write(&mut *tx, target.id, &version, user.user_id).await?;
+                terms::tell(&mut tx, target.id, id, date, &user).await?;
+                row.version = Some(id);
             }
             Ok(_) => {}
         }

@@ -18,6 +18,7 @@ machine and in their own inbox.
 | `agent.revoked` | A machine can no longer report as you | `agent`: `id`, `name` |
 | `privacy.changed` | What this server keeps about your days changed | `privacy`: `from`, `to` |
 | `pay_access.changed` | Somebody can now [read and record your pay](/kasl-server/reference/access-to-pay/), or no longer can | `pay_access`: `id`, `name`, `change` (`granted` or `withdrawn`), `holders`, `yours` |
+| `pay_terms.recorded` | A version of your [pay terms](/kasl-server/reference/pay-terms/) was recorded | `pay_terms`: `version`, `effective_from`, `upcoming`, `corrects`, `recorded_by` |
 | `note.added` | A manager wrote a [note](/kasl-server/reference/notes-on-a-day/) on one of your days | `note`: `id`, `date`, `author`, `text` |
 | `report.approved` | A manager approved days you [reported](/kasl-server/reference/reports-and-approval/) - one notice for one approval, however many days it covered | `approved`: `reviewer`, `days` (each `date`, `kind`, `worked_seconds`) |
 | `report.returned` | A manager sent a day you reported back | `returned`: `id`, `date`, `reviewer`, `reason` |
@@ -47,6 +48,14 @@ A change in who can read the pay goes to everybody active, with the names of
 everybody who can after it: "Ana Lindqvist can now read your pay." The person
 whose access it is hears it as theirs - "You can now read and record
 everybody's pay" - and `yours` is `true` on that one.
+
+A new version of your pay terms is told by its date and by who recorded it:
+"Your pay terms change on 2027-01-01." The rate is in neither the words nor the
+facts, because a notice is shown as a toast on every machine of yours, over
+whatever is on the screen; it is at `GET /api/v1/me/pay-terms`, behind your own
+sign-in. `upcoming` says the date had not come when you were told, and
+`corrects` that the version takes over from one recorded earlier for the same
+date. Somebody who records their own terms is not told what they just did.
 
 An approval names the days it covered with the figures each was approved at,
 which do not change if the day does later: "Approved as you reported them:

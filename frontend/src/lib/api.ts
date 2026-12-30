@@ -591,6 +591,7 @@ export type NotificationKind =
   | 'report.approved'
   | 'report.returned'
   | 'pay_access.changed'
+  | 'pay_terms.recorded'
 
 /**
  * One thing the server told the signed-in person (ADR 0020).
@@ -628,6 +629,8 @@ export interface Notification {
   returned?: { id: string; date: string; reviewer: string; reason?: string }
   /** Who can read everybody's pay after the change, by name (ADR 0034). */
   pay_access?: { id: string; name: string; change: 'granted' | 'withdrawn'; holders: string[]; yours: boolean }
+  /** The version by its date, never by what it pays: a notice is also a toast. */
+  pay_terms?: { version: number; effective_from: string; upcoming: boolean; corrects: boolean; recorded_by: string }
 }
 
 export interface Inbox {

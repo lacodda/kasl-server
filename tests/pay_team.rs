@@ -274,6 +274,15 @@ async fn a_raise_reaches_all_of_them_or_none() {
     assert!(again["error"].as_str().unwrap().contains("already has terms starting on that date"), "{again}");
     assert_eq!(team.history(&server, &team.nora).await["versions"].as_array().unwrap().len(), 2);
 
+    // Each of them is told once: of the version they already had, of the
+    // raise, and of nothing for the change refused or only previewed.
+    let told: i64 = sqlx::query_scalar("SELECT count(*) FROM notifications WHERE kind = 'pay_terms.recorded' AND user_id::text = $1")
+        .bind(&team.nora)
+        .fetch_one(&server.pool)
+        .await
+        .unwrap();
+    assert_eq!(told, 2);
+
     // The log: an entry per person, with neither the rate nor the percent.
     let recorded = team.audit(&server, "pay_terms.recorded").await;
     let bulk: Vec<Value> = recorded.into_iter().filter(|entry| entry["details"]["people"] == 2).collect();

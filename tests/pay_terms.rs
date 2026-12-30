@@ -447,3 +447,83 @@ async fn a_restore_brings_every_version_back() {
 
     second.close().await;
 }
+
+/// What the person has been told about their pay terms, newest first.
+async fn told(server: &TestServer) -> Vec<Value> {
+    let cookie = employee_cookie(server).await;
+    let (status, inbox) = server.get_with_cookie("/api/v1/me/notifications", Some(&cookie)).await;
+    assert_eq!(status, StatusCode::OK, "{inbox}");
+    inbox["notifications"]
+        .as_array()
+        .expect("an inbox lists its notices")
+        .iter()
+        .filter(|notice| notice["kind"] == "pay_terms.recorded")
+        .cloned()
+        .collect()
+}
+
+#[tokio::test]
+async fn the_person_is_told_of_new_terms_and_never_of_the_amount() {
+    let Some(server) = TestServer::start().await else { return };
+    let (admin, employee) = admin_and_employee(&server).await;
+
+    record(&server, &admin, &employee, hourly("2026-01-01", "31.75")).await;
+    record(&server, &admin, &employee, hourly("2099-01-01", "3175")).await;
+    let history = record(&server, &admin, &employee, hourly("2099-01-01", "32.25")).await;
+
+    let notices = told(&server).await;
+    let titles: Vec<&str> = notices.iter().map(|notice| notice["title"].as_str().unwrap()).collect();
+    assert_eq!(
+        titles,
+        [
+            "Your pay terms from 2099-01-01 were corrected",
+            "Your pay terms change on 2099-01-01",
+            "Your pay terms changed as of 2026-01-01",
+        ]
+    );
+    assert_eq!(notices[0]["pay_terms"]["version"], history["versions"][0]["id"], "the notice names the version");
+    assert_eq!(notices[0]["pay_terms"]["recorded_by"], ADMIN.0);
+
+    // A toast is read over a shoulder: neither a rate nor the currency it is
+    // in may be anywhere in what an agent is handed.
+    for notice in &notices {
+        let text = notice.to_string();
+        for amount in ["31.75", "3175", "32.25", "USD", "hourly"] {
+            assert!(!text.contains(amount), "a notice carries {amount}: {text}");
+        }
+    }
+    let (status, queue) = server
+        .get_with_header("/api/v1/agent/notifications", Some(&format!("Bearer {}", server.token)))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{queue}");
+    assert_eq!(queue["notifications"].as_array().unwrap().len(), 3, "kasl shows each of them: {queue}");
+
+    server.close().await;
+}
+
+#[tokio::test]
+async fn nobody_is_told_what_they_recorded_themselves_or_after_they_left() {
+    let Some(server) = TestServer::start().await else { return };
+    let (admin, employee) = admin_and_employee(&server).await;
+
+    let own: String = sqlx::query_scalar("SELECT id::text FROM users WHERE email = $1")
+        .bind(ADMIN.0)
+        .fetch_one(&server.pool)
+        .await
+        .unwrap();
+    record(&server, &admin, &own, hourly("2026-01-01", "40")).await;
+    sqlx::query("UPDATE users SET active = false WHERE id::text = $1")
+        .bind(&employee)
+        .execute(&server.pool)
+        .await
+        .unwrap();
+    record(&server, &admin, &employee, hourly("2026-01-01", "20")).await;
+
+    let written: i64 = sqlx::query_scalar("SELECT count(*) FROM notifications WHERE kind = 'pay_terms.recorded'")
+        .fetch_one(&server.pool)
+        .await
+        .unwrap();
+    assert_eq!(written, 0);
+
+    server.close().await;
+}

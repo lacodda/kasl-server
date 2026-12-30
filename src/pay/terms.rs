@@ -27,7 +27,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use iso_currency::Currency;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use super::overtime::{Overtime, OvertimeWire};
@@ -38,6 +38,7 @@ use crate::{
     error::ApiError,
     history::{self, Standing, Versioned},
     login::CurrentUser,
+    notifications::{self, PayTermsFact},
 };
 
 /// What a rate is a rate of. Mirrors the `pay_basis` enum.
@@ -316,6 +317,35 @@ where
     .await
 }
 
+/// Tells the person that `version` was recorded for them, in the transaction
+/// that recorded it.
+///
+/// Beside [`write`] rather than inside it: the demo's seed writes a history
+/// nobody was there to be told about.
+pub(super) async fn tell(conn: &mut PgConnection, user_id: Uuid, version: i64, effective_from: NaiveDate, by: &CurrentUser) -> Result<(), sqlx::Error> {
+    let (upcoming, corrects, recorded_by): (bool, bool, String) = sqlx::query_as(
+        "SELECT $2 > current_date,
+                EXISTS (SELECT 1 FROM pay_terms WHERE user_id = $1 AND effective_from = $2 AND id < $3),
+                display_name
+         FROM users WHERE id = $4",
+    )
+    .bind(user_id)
+    .bind(effective_from)
+    .bind(version)
+    .bind(by.user_id)
+    .fetch_one(&mut *conn)
+    .await?;
+    let fact = PayTermsFact {
+        version,
+        effective_from,
+        upcoming,
+        corrects,
+        recorded_by,
+    };
+    notifications::pay_terms_recorded(conn, user_id, by.user_id, &fact).await?;
+    Ok(())
+}
+
 /// Every version of a person's terms, newest start first.
 pub async fn versions_of(pool: &PgPool, user_id: Uuid) -> Result<Vec<Version>, ApiError> {
     Ok(versions_for(pool, &[user_id]).await?.remove(&user_id).unwrap_or_default())
@@ -423,6 +453,7 @@ pub async fn record(
     let mut tx = state.pool.begin().await?;
     super::period::require_open(&mut tx, &[version.effective_from], "a version of the terms starting").await?;
     let id = write(&mut *tx, target, &version, user.user_id).await?;
+    tell(&mut tx, target, id, version.effective_from, &user).await?;
     tx.commit().await?;
 
     let history = history(&state.pool, target).await?;

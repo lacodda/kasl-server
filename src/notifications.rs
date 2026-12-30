@@ -83,6 +83,10 @@ pub enum NotificationKind {
     #[serde(rename = "pay_access.changed")]
     #[sqlx(rename = "pay_access.changed")]
     PayAccessChanged,
+    /// A version of your pay terms was recorded (ADR 0027).
+    #[serde(rename = "pay_terms.recorded")]
+    #[sqlx(rename = "pay_terms.recorded")]
+    PayTermsRecorded,
 }
 
 /// The machine a notice is about.
@@ -180,6 +184,27 @@ pub struct PayAccessFact {
     pub yours: bool,
 }
 
+/// A version of the reader's pay terms, without what it pays.
+///
+/// The dates and never the money. A notice travels to every machine of the
+/// person's and is shown there as a toast, over whatever is on the screen and
+/// in front of whoever is looking at it; the rate is on the person's own page,
+/// behind their own sign-in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PayTermsFact {
+    /// The version, as `/me/pay-terms` lists it.
+    pub version: i64,
+    /// The first date it applies to.
+    pub effective_from: NaiveDate,
+    /// Whether that date had not come yet when the person was told. Stored:
+    /// which tense the sentence takes is a fact of the day it was said on.
+    pub upcoming: bool,
+    /// Whether it corrects a version recorded earlier for the same date.
+    pub corrects: bool,
+    /// Who recorded it, as they were named when the person was told.
+    pub recorded_by: String,
+}
+
 /// The facts a notice was made from, stored as its `payload`.
 ///
 /// One field is set, the one its kind names. A struct of options rather than
@@ -201,6 +226,8 @@ pub struct Facts {
     pub returned: Option<ReturnedFact>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pay_access: Option<PayAccessFact>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pay_terms: Option<PayTermsFact>,
 }
 
 // Writing -----------------------------------------------------------------------
@@ -298,6 +325,29 @@ pub async fn pay_access_changed(conn: &mut PgConnection, fact: &PayAccessFact) -
     .execute(conn)
     .await?;
     Ok(written.rows_affected())
+}
+
+/// Tells a person that a version of their pay terms was recorded.
+///
+/// In the transaction that recorded it. Nobody is told what they did
+/// themselves, so a holder of the pay who records their own terms hears
+/// nothing; nor is a deactivated account, which has nobody left to read it.
+/// Returns whether the person was told.
+pub async fn pay_terms_recorded(conn: &mut PgConnection, user_id: Uuid, recorded_by: Uuid, fact: &PayTermsFact) -> Result<bool, sqlx::Error> {
+    let facts = Facts {
+        pay_terms: Some(fact.clone()),
+        ..Facts::default()
+    };
+    let written = sqlx::query(
+        "INSERT INTO notifications (user_id, kind, payload)
+         SELECT id, 'pay_terms.recorded', $3 FROM users WHERE id = $1 AND id <> $2 AND active",
+    )
+    .bind(user_id)
+    .bind(recorded_by)
+    .bind(sqlx::types::Json(&facts))
+    .execute(conn)
+    .await?;
+    Ok(written.rows_affected() > 0)
 }
 
 /// Tells a person that a note was written on one of their days.
@@ -437,7 +487,7 @@ fn where_to_look(kind: NotificationKind, facts: &Facts) -> String {
         // The manifest is where both are read in full: what is kept, and who
         // can read the pay.
         NotificationKind::PrivacyChanged | NotificationKind::PayAccessChanged => return "/privacy".to_string(),
-        NotificationKind::AgentIssued | NotificationKind::AgentRevoked => return "/notifications".to_string(),
+        NotificationKind::AgentIssued | NotificationKind::AgentRevoked | NotificationKind::PayTermsRecorded => return "/notifications".to_string(),
     };
     match date {
         Some(date) => format!("/day?date={date}"),
@@ -473,6 +523,7 @@ pub fn words(id: i64, kind: NotificationKind, facts: &Facts) -> (String, String)
             ),
         ),
         (NotificationKind::PayAccessChanged, Facts { pay_access: Some(access), .. }) => pay_access_words(access),
+        (NotificationKind::PayTermsRecorded, Facts { pay_terms: Some(terms), .. }) => pay_terms_words(terms),
         (NotificationKind::NoteAdded, Facts { note: Some(note), .. }) => (
             format!("{} left a note on your day of {}", note.author, note.date),
             match &note.text {
@@ -560,6 +611,22 @@ fn pay_access_words(access: &PayAccessFact) -> (String, String) {
             },
         ),
     }
+}
+
+fn pay_terms_words(terms: &PayTermsFact) -> (String, String) {
+    let from = terms.effective_from;
+    let title = match (terms.corrects, terms.upcoming) {
+        (true, _) => format!("Your pay terms from {from} were corrected"),
+        (false, true) => format!("Your pay terms change on {from}"),
+        (false, false) => format!("Your pay terms changed as of {from}"),
+    };
+    // Says where the figure is and why it is not here, so its absence does not
+    // read as something held back from the person it belongs to.
+    let body = format!(
+        "{} recorded them. What they come to is not written here, because this notice is also shown on your machines.",
+        terms.recorded_by
+    );
+    (title, body)
 }
 
 /// How many approved days a notice lists by date before it counts the rest.
@@ -1060,6 +1127,30 @@ mod tests {
         assert_eq!(where_to_look(NotificationKind::PrivacyChanged, &Facts::default()), "/privacy");
     }
 
+    fn pay_terms(upcoming: bool, corrects: bool) -> Facts {
+        Facts {
+            pay_terms: Some(PayTermsFact {
+                version: 4,
+                effective_from: "2027-01-01".parse().unwrap(),
+                upcoming,
+                corrects,
+                recorded_by: "Ana Lindqvist".to_string(),
+            }),
+            ..Facts::default()
+        }
+    }
+
+    #[test]
+    fn new_pay_terms_are_told_by_their_date() {
+        let title = |upcoming, corrects| words(1, NotificationKind::PayTermsRecorded, &pay_terms(upcoming, corrects)).0;
+        assert_eq!(title(true, false), "Your pay terms change on 2027-01-01");
+        assert_eq!(title(false, false), "Your pay terms changed as of 2027-01-01");
+        assert_eq!(title(true, true), "Your pay terms from 2027-01-01 were corrected");
+
+        let (_, body) = words(1, NotificationKind::PayTermsRecorded, &pay_terms(true, false));
+        assert!(body.starts_with("Ana Lindqvist recorded them."), "{body}");
+    }
+
     #[test]
     fn a_notice_without_its_facts_still_says_something() {
         // Not an empty toast and not a panic: a row nothing here writes, which
@@ -1080,6 +1171,8 @@ mod tests {
             (NotificationKind::NoteAdded, "note.added"),
             (NotificationKind::ReportApproved, "report.approved"),
             (NotificationKind::ReportReturned, "report.returned"),
+            (NotificationKind::PayAccessChanged, "pay_access.changed"),
+            (NotificationKind::PayTermsRecorded, "pay_terms.recorded"),
         ] {
             assert_eq!(serde_json::to_value(kind).unwrap(), serde_json::json!(name));
         }
