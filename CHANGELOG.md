@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.38.1] - 2026-12-30
+
+### Bug Fixes
+- Let the demo employee change their take-home
+
 ## [0.38.0] - 2026-12-30
 
 ### CI
