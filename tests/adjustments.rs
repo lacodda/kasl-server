@@ -115,11 +115,13 @@ async fn a_bonus_adds_and_a_deduction_takes_away_in_their_own_currency() {
         week["totals"],
         json!([
             {
-                "currency": "EUR", "amount": "199.50", "piece_amount": "0.00", "bonus_amount": "150.00",
+                "currency": "EUR", "amount": "199.50", "basis_amount": "80.00", "overtime_amount": "0.00", "piece_amount": "0.00",
+                "bonus_amount": "150.00",
                 "deduction_amount": "30.50", "worked_seconds": 28800, "overtime_seconds": 0
             },
             {
-                "currency": "JPY", "amount": "5000", "piece_amount": "0", "bonus_amount": "5000",
+                "currency": "JPY", "amount": "5000", "basis_amount": "0", "overtime_amount": "0", "piece_amount": "0",
+                "bonus_amount": "5000",
                 "deduction_amount": "0", "worked_seconds": 0, "overtime_seconds": 0
             }
         ]),

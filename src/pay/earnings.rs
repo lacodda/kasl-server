@@ -267,6 +267,25 @@ pub struct PieceLine {
     pub amount: Option<String>,
 }
 
+/// What sets one line of a month apart from another, in the order the lines
+/// are read: by currency, what is owed for ordinary time before what came on
+/// top of it.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct BasisKey<'a> {
+    currency: &'a str,
+    overtime: bool,
+    rate: Decimal,
+    multiplier: Decimal,
+    of_seconds: Option<i64>,
+}
+
+/// Pieces of one unit at one rate, or at none.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct PieceKey<'a> {
+    unit: &'a str,
+    rate: Option<(&'a str, Decimal)>,
+}
+
 #[derive(Default)]
 struct Running {
     days: i64,
@@ -277,18 +296,17 @@ struct Running {
 
 /// The basis of a month as lines somebody can check by hand.
 fn basis_lines(figures: &Figures, currencies: &Currencies) -> Vec<BasisLine> {
-    let mut lines: BTreeMap<(&str, u8, Decimal, Decimal, Option<i64>), (LineKind, Running)> = BTreeMap::new();
+    let mut lines: BTreeMap<BasisKey<'_>, (LineKind, Running)> = BTreeMap::new();
     for day in &figures.days {
         let Some(terms) = &day.terms else { continue };
         for line in &day.lines {
-            // What is owed for ordinary time first, then what came on top.
-            let key = (
-                terms.currency.as_str(),
-                u8::from(line.kind.is_overtime()),
-                line.rate,
-                line.multiplier,
-                line.of_seconds,
-            );
+            let key = BasisKey {
+                currency: terms.currency.as_str(),
+                overtime: line.kind.is_overtime(),
+                rate: line.rate,
+                multiplier: line.multiplier,
+                of_seconds: line.of_seconds,
+            };
             let (_, running) = lines.entry(key).or_insert_with(|| (line.kind, Running::default()));
             running.days += 1;
             running.amount += line.amount;
@@ -302,31 +320,36 @@ fn basis_lines(figures: &Figures, currencies: &Currencies) -> Vec<BasisLine> {
     }
     lines
         .into_iter()
-        .map(|((currency, _, rate, multiplier, of_seconds), (kind, running))| BasisLine {
+        .map(|(key, (kind, running))| BasisLine {
             kind,
-            currency: currency.to_string(),
+            currency: key.currency.to_string(),
             days: running.days,
             seconds: running.seconds,
-            of_seconds,
+            of_seconds: key.of_seconds,
             share: running.share.map(|share| share.normalize().to_string()),
-            rate: currencies.written(rate, currency),
-            multiplier: multiplier.normalize().to_string(),
-            amount: currencies.written(running.amount, currency),
+            rate: currencies.written(key.rate, key.currency),
+            multiplier: key.multiplier.normalize().to_string(),
+            amount: currencies.written(running.amount, key.currency),
         })
         .collect()
 }
 
 fn piece_lines(figures: &Figures, currencies: &Currencies) -> Vec<PieceLine> {
-    let mut lines: BTreeMap<(&str, Option<(&str, Decimal)>), (Decimal, Decimal)> = BTreeMap::new();
+    let mut lines: BTreeMap<PieceKey<'_>, (Decimal, Decimal)> = BTreeMap::new();
     for piece in &figures.pieces {
         let rate = piece.rate.as_ref().map(|rate| (rate.currency.as_str(), rate.rate));
-        let (quantity, amount) = lines.entry((piece.unit.as_str(), rate)).or_default();
+        let (quantity, amount) = lines
+            .entry(PieceKey {
+                unit: piece.unit.as_str(),
+                rate,
+            })
+            .or_default();
         *quantity += piece.quantity;
         *amount += piece.amount.unwrap_or_default();
     }
     lines
         .into_iter()
-        .map(|((unit, rate), (quantity, amount))| PieceLine {
+        .map(|(PieceKey { unit, rate }, (quantity, amount))| PieceLine {
             unit: unit.to_string(),
             quantity: quantity.normalize().to_string(),
             rate: rate.map(|(currency, rate)| currencies.written(rate, currency)),

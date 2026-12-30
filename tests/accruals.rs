@@ -149,7 +149,7 @@ async fn a_long_week_accrues_its_overtime_and_a_date_alone_earns_the_same() {
     assert_eq!(
         week["totals"],
         json!([{
-            "currency": "USD", "amount": "950.00", "piece_amount": "0.00", "bonus_amount": "0.00", "deduction_amount": "0.00",
+            "currency": "USD", "amount": "950.00", "basis_amount": "800.00", "overtime_amount": "150.00", "piece_amount": "0.00", "bonus_amount": "0.00", "deduction_amount": "0.00",
             "worked_seconds": 45 * 3600, "overtime_seconds": 5 * 3600
         }])
     );
