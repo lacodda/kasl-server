@@ -734,6 +734,10 @@ export interface PayTotal {
   currency: string
   /** Everything, the layers below included. */
   amount: string
+  /** Ordinary time: hours, days or a salary. */
+  basis_amount: string
+  /** Time past a threshold, on top. */
+  overtime_amount: string
   piece_amount: string
   bonus_amount: string
   deduction_amount: string
@@ -1125,9 +1129,10 @@ async function request<T>(path: string, init?: Options): Promise<T> {
 
 /**
  * What a read token may read - the server's `read_scope`: the team's hours
- * (ADR 0025), or the server's own health, an administrator's (ADR 0026).
+ * (ADR 0025), the server's own health, an administrator's (ADR 0026), or its
+ * owner's own pay (ADR 0037).
  */
-export type ReadScope = 'hours' | 'metrics'
+export type ReadScope = 'hours' | 'metrics' | 'earnings'
 
 /**
  * A token a dashboard tool reads the BI API with (ADR 0025), as the list

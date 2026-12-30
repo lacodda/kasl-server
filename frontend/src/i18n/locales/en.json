@@ -816,7 +816,8 @@
     "scopeLabel": "What it reads",
     "scope": {
       "hours": "Team hours",
-      "metrics": "Server metrics"
+      "metrics": "Server metrics",
+      "earnings": "Their own pay"
     },
     "nameLabel": "What will read with it",
     "issue": "Issue a token",

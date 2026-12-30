@@ -18,7 +18,8 @@
 //! * **The server's rules, not a second copy of them.** The days are the
 //!   timesheet's cells over any range (ADR 0024) and the summary is the team
 //!   table's rows (ADR 0023). Who is in them is who the token's owner may see,
-//!   by the one clause that decides it everywhere (ADR 0009).
+//!   by the one clause that decides it everywhere (ADR 0009). `earnings` is
+//!   the accruals (ADR 0028), and is about nobody but the token's owner.
 
 pub mod table;
 
@@ -38,7 +39,8 @@ use crate::{
     error::ApiError,
     me::{self, Range},
     model::UserRole,
-    read_token::{Hours, ReadToken},
+    pay::{accrual, rates::Money},
+    read_token::{Earnings, Hours, ReadToken},
     team,
     timesheet::Sheet,
 };
@@ -104,6 +106,24 @@ pub const SUMMARY: &[&str; 14] = &[
     "norm_seconds",
     "due_seconds",
     "last_day",
+];
+
+/// One row per date and currency the token's owner earned something on, and
+/// nobody else's (ADR 0037). Additive: a period, a month or a year is the sum
+/// of its rows.
+pub const EARNINGS: &[&str; 12] = &[
+    "date",
+    "currency",
+    "amount",
+    "basis_amount",
+    "overtime_amount",
+    "piece_amount",
+    "bonus_amount",
+    "deduction_amount",
+    "worked_seconds",
+    "period_from",
+    "period_to",
+    "closed_at",
 ];
 
 // The datasets -------------------------------------------------------------------
@@ -262,6 +282,37 @@ async fn summary(pool: &PgPool, reader: Reader, range: &Range) -> Result<Table<1
     Ok(table)
 }
 
+async fn earnings(pool: &PgPool, reader: Reader, range: &Range) -> Result<Table<12>, ApiError> {
+    me::validate_range(range)?;
+    let money = Money::load(pool, range.to).await?;
+    let (figures, closed) = accrual::figures_for(pool, reader.user_id, range, &money.currencies).await?;
+
+    let mut table = Table::new(EARNINGS);
+    for date in range.from.iter_days().take_while(|date| *date <= range.to) {
+        // The totals of the date alone: what a range comes to is the sum of
+        // what its dates do, whichever range asks (ADR 0028).
+        let (totals, _) = figures.within(date, date).totals(&money.currencies);
+        let period = closed.iter().find(|period| (period.starts_on..=period.ends_on).contains(&date));
+        table.rows.extend(totals.into_iter().map(|total| {
+            [
+                Value::Date(date),
+                Value::Text(total.currency),
+                Value::Money(total.amount),
+                Value::Money(total.basis_amount),
+                Value::Money(total.overtime_amount),
+                Value::Money(total.piece_amount),
+                Value::Money(total.bonus_amount),
+                Value::Money(total.deduction_amount),
+                Value::Int(total.worked_seconds),
+                Value::or_null(period.map(|period| period.starts_on), Value::Date),
+                Value::or_null(period.map(|period| period.ends_on), Value::Date),
+                Value::or_null(period.map(|period| period.closed_at), Value::Instant),
+            ]
+        }));
+    }
+    Ok(table)
+}
+
 // The routes ---------------------------------------------------------------------
 
 /// `GET /api/bi/v1/people`
@@ -302,4 +353,14 @@ pub async fn summary_json(State(state): State<AppState>, token: ReadToken<Hours>
 /// `GET /api/bi/v1/summary.csv?from=YYYY-MM-DD&to=YYYY-MM-DD`
 pub async fn summary_csv(State(state): State<AppState>, token: ReadToken<Hours>, Query(range): Query<Range>) -> Result<Response, ApiError> {
     Ok(summary(&state.pool, token.reader, &range).await?.csv())
+}
+
+/// `GET /api/bi/v1/earnings?from=YYYY-MM-DD&to=YYYY-MM-DD`
+pub async fn earnings_json(State(state): State<AppState>, token: ReadToken<Earnings>, Query(range): Query<Range>) -> Result<Response, ApiError> {
+    Ok(earnings(&state.pool, token.reader, &range).await?.json())
+}
+
+/// `GET /api/bi/v1/earnings.csv?from=YYYY-MM-DD&to=YYYY-MM-DD`
+pub async fn earnings_csv(State(state): State<AppState>, token: ReadToken<Earnings>, Query(range): Query<Range>) -> Result<Response, ApiError> {
+    Ok(earnings(&state.pool, token.reader, &range).await?.csv())
 }

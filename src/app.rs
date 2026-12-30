@@ -82,6 +82,11 @@ pub fn router_with(pool: PgPool, config: &Config, recorder: Arc<metrics::Recorde
         // (ADR 0028). Derived on every read, like the norm - except in a
         // closed pay period, whose figures were frozen with it (ADR 0032).
         .route("/me/accruals", get(pay::accrual::mine))
+        // The same money read by the month, with a forecast of the running one
+        // and the share that reaches the person (ADR 0037).
+        .route("/me/earnings", get(pay::earnings::mine))
+        .route("/me/earnings/months", get(pay::earnings::my_months))
+        .route("/me/take-home", put(pay::earnings::put_take_home))
         // What a unit of the person's piecework pays, and the units entered
         // for them (ADR 0031).
         .route("/me/piece-rates", get(pay::piece::my_rates))
@@ -270,7 +275,10 @@ pub fn router_with(pool: PgPool, config: &Config, recorder: Arc<metrics::Recorde
         .route("/days", get(bi::days_json))
         .route("/days.csv", get(bi::days_csv))
         .route("/summary", get(bi::summary_json))
-        .route("/summary.csv", get(bi::summary_csv));
+        .route("/summary.csv", get(bi::summary_csv))
+        // Its owner's own pay, with a token of another scope (ADR 0037).
+        .route("/earnings", get(bi::earnings_json))
+        .route("/earnings.csv", get(bi::earnings_csv));
 
     Router::new()
         .route("/health", get(health))

@@ -530,6 +530,34 @@ fn parse_exchange_rate(text: &str) -> Result<Decimal, ApiError> {
     Ok(rate)
 }
 
+/// A rate checked and ready to be written.
+#[derive(Debug, Clone)]
+pub struct CheckedRate {
+    pub currency: Currency,
+    pub quote: Currency,
+    pub rate: Decimal,
+    pub effective_from: NaiveDate,
+    pub note: Option<String>,
+}
+
+/// Writes a rate somebody entered - the one insert, for the endpoint and the
+/// demo - and answers its id.
+pub async fn write(executor: impl sqlx::PgExecutor<'_>, rate: &CheckedRate, recorded_by: Uuid) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar(
+        "INSERT INTO exchange_rates (currency, quote, rate, effective_from, source, note, recorded_by)
+         VALUES ($1, $2, $3, $4, 'entered', $5, $6)
+         RETURNING id",
+    )
+    .bind(rate.currency.code())
+    .bind(rate.quote.code())
+    .bind(rate.rate)
+    .bind(rate.effective_from)
+    .bind(rate.note.as_deref())
+    .bind(recorded_by)
+    .fetch_one(executor)
+    .await
+}
+
 /// Records what a currency is worth from a date on. The finance privilege's.
 ///
 /// It holds until a newer one for the pair starts, entered or published. A
@@ -557,30 +585,25 @@ pub async fn record(State(state): State<AppState>, user: CurrentUser, Json(input
             currency.code()
         )));
     }
-    let id: i64 = sqlx::query_scalar(
-        "INSERT INTO exchange_rates (currency, quote, rate, effective_from, source, note, recorded_by)
-         VALUES ($1, $2, $3, $4, 'entered', $5, $6)
-         RETURNING id",
-    )
-    .bind(currency.code())
-    .bind(quote.code())
-    .bind(rate)
-    .bind(input.effective_from)
-    .bind(note)
-    .bind(user.user_id)
-    .fetch_one(&mut *tx)
-    .await?;
+    let checked = CheckedRate {
+        currency,
+        quote,
+        rate,
+        effective_from: input.effective_from,
+        note,
+    };
+    let id = write(&mut *tx, &checked, user.user_id).await?;
     tx.commit().await?;
 
     // The rate itself is written: what a euro is worth is nobody's pay.
     audit::Entry::new(audit::action::EXCHANGE_RATE_RECORDED)
         .by(user.user_id)
         .by_email(&user.email)
-        .labelled(format!("{}/{}", currency.code(), quote.code()))
+        .labelled(format!("{}/{}", checked.currency.code(), checked.quote.code()))
         .with(serde_json::json!({
             "rate": id,
-            "worth": rate.to_string(),
-            "effective_from": input.effective_from,
+            "worth": checked.rate.to_string(),
+            "effective_from": checked.effective_from,
         }))
         .record(&state.pool)
         .await;

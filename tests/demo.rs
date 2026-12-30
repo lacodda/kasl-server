@@ -900,6 +900,27 @@ async fn the_demo_accrues_every_basis_and_every_rule() {
     let yen = currencies.iter().find(|(currency, _)| currency == "JPY").expect("somebody is paid in yen");
     assert!(!yen.1.contains('.'), "yen have no minor unit: {}", yen.1);
 
+    // Every currency on the team has a rate, so what the team comes to in the
+    // base one leaves nothing out.
+    let books = signed_in(&server, BOOKKEEPER).await;
+    let (status, overview) = server
+        .get_with_cookie(
+            &format!("/api/v1/finance/overview?from={}&to={today}", today - Duration::weeks(4)),
+            Some(&books),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{overview}");
+    assert_eq!(overview["in_base"]["currency"], "EUR", "{overview}");
+    assert_eq!(overview["in_base"]["without_rate"], serde_json::json!([]), "{overview}");
+    assert_eq!(seeded.exchange_rates, 6, "{seeded:?}");
+
+    // And the employee's own pay has every part of it.
+    let employee = signed_in(&server, &showcased(UserRole::Employee)).await;
+    let (status, month) = server.get_with_cookie("/api/v1/me/earnings", Some(&employee)).await;
+    assert_eq!(status, StatusCode::OK, "{month}");
+    assert_eq!(month["earned"]["take_home"]["percent"], "78", "{month}");
+    assert!(month["forecast"]["pace"].is_string(), "{month}");
+
     server.close().await;
 }
 

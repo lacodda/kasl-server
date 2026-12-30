@@ -127,6 +127,8 @@ describe('layers', () => {
     const total = {
       currency: 'EUR',
       amount: '3100.00',
+      basis_amount: '2970.00',
+      overtime_amount: '0.00',
       piece_amount: '0.00',
       bonus_amount: '150.00',
       deduction_amount: '20.00',
@@ -152,7 +154,19 @@ describe('listed', () => {
     terms: null,
     next_terms: null,
     totals: earned
-      ? [{ currency: 'EUR', amount: '1.00', piece_amount: '0', bonus_amount: '0', deduction_amount: '0', worked_seconds: 0, overtime_seconds: 0 }]
+      ? [
+          {
+            currency: 'EUR',
+            amount: '1.00',
+            basis_amount: '1.00',
+            overtime_amount: '0',
+            piece_amount: '0',
+            bonus_amount: '0',
+            deduction_amount: '0',
+            worked_seconds: 0,
+            overtime_seconds: 0,
+          },
+        ]
       : [],
     not_accrued: { no_terms_seconds: 0, open_days: 0, no_rate_pieces: 0 },
   })

@@ -14,7 +14,7 @@ the web UI they are the [Pay section](/kasl-server/guides/the-web-ui/#the-pay).
 $ curl -H "Cookie: kasl_session=..." \
     "http://127.0.0.1:8080/api/v1/finance/overview?from=2026-11-16&to=2026-11-30"
 {"from":"2026-11-16","to":"2026-11-30","as_of":"2026-12-11",
- "totals":[{"currency":"EUR","amount":"9320.00","piece_amount":"0.00","bonus_amount":"150.00",
+ "totals":[{"currency":"EUR","amount":"9320.00","basis_amount":"8990.00","overtime_amount":"180.00","piece_amount":"0.00","bonus_amount":"150.00",
             "deduction_amount":"0.00","worked_seconds":604800,"overtime_seconds":14400}],
  "in_base":null,
  "people":[

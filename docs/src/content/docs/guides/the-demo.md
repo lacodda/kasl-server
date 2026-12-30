@@ -72,6 +72,11 @@ have no terms, and worked time with none in force is said to be unpriced rather
 than priced at zero. The employee has a release bonus, typed as 25 and
 corrected to 250, and another engineer a deduction for an advance
 ([bonuses and deductions](/kasl-server/reference/bonuses-and-deductions/)).
+The seven currencies are also added up in euros, at invented rates entered by the
+bookkeeper ([currencies and rates](/kasl-server/reference/currencies-and-rates/)),
+and the employee has said what share of the pay they take home, so
+`GET /api/v1/me/earnings` answers with a forecast and a take-home
+([your earnings](/kasl-server/reference/earnings/)).
 
 **Pay periods are closed.** The schedule is half a month, and every period of
 the history is closed but the last one that has ended - so

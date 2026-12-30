@@ -47,7 +47,7 @@ use crate::{
         currency::{Currencies, Currency},
         overtime::{LadderWire, OvertimeWire, StepWire},
         period::{self, Kind as PeriodKind},
-        piece,
+        piece, rates,
         terms::{self, Basis, NewVersion},
     },
     reports::{self, Reviewer},
@@ -446,6 +446,8 @@ pub struct Seeded {
     pub adjustments: usize,
     /// Pay periods closed: every one that has ended but the last (ADR 0032).
     pub closed_periods: usize,
+    /// What the team's currencies are worth in the base one (ADR 0036).
+    pub exchange_rates: usize,
 }
 
 /// One version of somebody's terms in the demo.
@@ -933,6 +935,13 @@ pub async fn seed(pool: &PgPool, now: DateTime<Utc>) -> Result<Seeded> {
     let rated_from = seed_monday - Duration::weeks(WEEKS + 1);
     seeded.piece_work += seed_piecework(pool, member(PIECEWORKER), bookkeeper, rated_from).await?;
 
+    seeded.exchange_rates = seed_rates(pool, bookkeeper, rated_from).await?;
+    sqlx::query("UPDATE users SET take_home_percent = $2 WHERE id = $1")
+        .bind(member(EMPLOYEE))
+        .bind(TAKE_HOME_PERCENT)
+        .execute(pool)
+        .await?;
+
     // Pay periods over the history, and money by hand in them; then every
     // period that has ended is closed but the last, so a visitor finds
     // figures frozen, a period ready to close and the one under way.
@@ -997,6 +1006,7 @@ pub async fn seed(pool: &PgPool, now: DateTime<Utc>) -> Result<Seeded> {
             "piece_work": seeded.piece_work,
             "adjustments": seeded.adjustments,
             "closed_periods": seeded.closed_periods,
+            "exchange_rates": seeded.exchange_rates,
         }))
         .record(pool)
         .await;
@@ -1083,6 +1093,42 @@ async fn seed_adjustments(pool: &PgPool, member: &impl Fn(&str) -> Uuid, bookkee
     adjustment::write(&mut *tx, member(PIECEWORKER), &advance, bookkeeper).await?;
     tx.commit().await?;
     Ok(3)
+}
+
+/// The person a visitor signs in as, whose own pay has every part of it on
+/// screen.
+const EMPLOYEE: &str = "tomas.verhoeven";
+
+/// What share of it they say reaches them.
+const TAKE_HOME_PERCENT: i32 = 78;
+
+/// The currency the demo adds its team up in.
+const BASE_CURRENCY: &str = "EUR";
+
+/// What one euro is worth in each other currency somebody on the team is paid
+/// in. Invented, and close enough to life that the sums look like a payroll.
+const WORTH_OF_A_EURO: [(&str, &str); 6] = [("USD", "1.17"), ("INR", "105"), ("JPY", "183"), ("BRL", "6.4"), ("NOK", "11.8"), ("TRY", "50")];
+
+/// Sets the base currency and enters a rate for every other, from before the
+/// first day anybody was paid for: a total with everything in it.
+async fn seed_rates(pool: &PgPool, bookkeeper: Uuid, from: chrono::NaiveDate) -> Result<usize> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("UPDATE settings SET base_currency = $1 WHERE singleton")
+        .bind(BASE_CURRENCY)
+        .execute(&mut *tx)
+        .await?;
+    for (code, worth) in WORTH_OF_A_EURO {
+        let rate = rates::CheckedRate {
+            currency: Currency::iso(BASE_CURRENCY),
+            quote: Currency::iso(code),
+            rate: worth.parse().expect("the table holds decimals"),
+            effective_from: from,
+            note: Some("Invented for the demo".to_string()),
+        };
+        rates::write(&mut *tx, &rate, bookkeeper).await?;
+    }
+    tx.commit().await?;
+    Ok(WORTH_OF_A_EURO.len())
 }
 
 /// Whose pay has a layer of piecework over a salary: the design lead, paid a

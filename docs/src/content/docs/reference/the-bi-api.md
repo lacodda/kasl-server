@@ -1,11 +1,11 @@
 ---
 title: The BI API
-description: GET /api/bi/v1 - the team's hours for Grafana, Power Query or a script. A read token, four flat datasets, JSON or CSV, and columns that stay where they are.
+description: GET /api/bi/v1 - the team's hours for Grafana, Power Query or a script, and anybody's own pay for a home ledger. A read token, five flat datasets, JSON or CSV, and columns that stay where they are.
 ---
 
 A dashboard tool cannot sign in, and the web UI's own API changes shape with
 its screens. `/api/bi/v1` is the door for both problems: a **read token**
-instead of a session, and four flat tables whose columns stay put for as long
+instead of a session, and five flat tables whose columns stay put for as long
 as the path says `v1`.
 
 | Route | What it answers |
@@ -14,6 +14,7 @@ as the path says `v1`.
 | `GET /api/bi/v1/departments` | one row per department |
 | `GET /api/bi/v1/days?from=YYYY-MM-DD&to=YYYY-MM-DD` | one row per person and date of the range, recorded or not |
 | `GET /api/bi/v1/summary?from=YYYY-MM-DD&to=YYYY-MM-DD` | one row per person: the range's totals |
+| `GET /api/bi/v1/earnings?from=YYYY-MM-DD&to=YYYY-MM-DD` | one row per date and currency the token's owner earned something on - their own pay and nobody else's |
 
 Add `.csv` to any of them - `/api/bi/v1/days.csv?...` - for the same table as
 CSV. Every request carries the token:
@@ -32,27 +33,32 @@ Building a dashboard step by step is in
 
 ## Read tokens
 
-A read token belongs to the manager or administrator who issued it, and reads
-**exactly what they may see, as of each request**: an administrator's reads
+A read token belongs to whoever issued it, and reads **exactly what they may
+see, as of each request**. For the team's hours, an administrator's reads
 everybody, a manager's reads themselves and the departments they run (the rule
 in [managing the team](/kasl-server/guides/managing-the-team/)). Move the
 manager to another department and the token follows; make them an employee
 again and it answers `403`; deactivate them and it answers `401`, like a token
 that never existed.
 
-Issue one in the web UI - **Export → Read from a dashboard tool** on the team
-or month screen - or with the API, signed in:
+Managers and administrators issue one in the web UI - **Export → Read from a
+dashboard tool** on the team or month screen. Anybody signed in can with the
+API:
 
 | Route | Who |
 | --- | --- |
-| `GET /api/v1/read-tokens` | managers: their own tokens; administrators: everyone's |
-| `POST /api/v1/read-tokens` with `{"name": "Grafana", "scope": "hours"}` | managers and administrators, for themselves |
+| `GET /api/v1/read-tokens` | anybody: their own tokens; administrators: everyone's |
+| `POST /api/v1/read-tokens` with `{"name": "Grafana", "scope": "hours"}` | anybody, for themselves, with a scope their role may hold |
 | `DELETE /api/v1/read-tokens/{id}` | the token's owner, or an administrator |
 
-A token's **scope** says what it reads, and is required. `hours` reads this
-API. `metrics` reads the server's own health at `/metrics` - an
-administrator's alone; see [server metrics](/kasl-server/reference/server-metrics/).
-Each is refused at the other's door with `403`.
+A token's **scope** says what it reads, and is required. Each is refused at the
+others' doors with `403`:
+
+| `scope` | Reads | Who may hold it |
+| --- | --- | --- |
+| `hours` | the team's hours: every dataset here but `earnings` | managers and administrators |
+| `earnings` | its owner's own pay: [`earnings`](#earnings) | anybody |
+| `metrics` | the server's own health at [`/metrics`](/kasl-server/reference/server-metrics/) | administrators |
 
 The token is answered once, at issue, and starts with `kasl_read_`; the server
 keeps only its SHA-256. It does not expire - revoke it when it is no longer
@@ -66,8 +72,8 @@ token cannot read the team: each is refused at the other's door with `401`.
 [the audit log](/kasl-server/reference/the-audit-log/) as `read_token.issued` and
 `read_token.revoked`, with its name and scope. The reads are not: a dashboard
 asks every few minutes, and a line per request would bury everything else in the
-log. The issue entry stands for them - from that moment, the hours its owner may
-see can be read from wherever the token is.
+log. The issue entry stands for them - from that moment, what its scope covers
+can be read from wherever the token is.
 
 ## Formats
 
@@ -182,6 +188,32 @@ range. A person's `days` rows add up to it.
 | `norm_seconds` | integer | What the whole range asks. |
 | `due_seconds` | integer | The part of the norm that has come due - what a range still running is measured against. |
 | `last_day` | date, nullable | The latest date with anything recorded. |
+
+### `earnings`
+
+What the token's owner earned, with a token of scope `earnings`. There is no way
+to ask it about anybody else, whatever the owner's role or
+[access to pay](/kasl-server/reference/access-to-pay/).
+
+One row per date and currency something was earned on; a date that earned nothing
+has none. The rows add up: a pay period, a month or a year is the sum of its
+dates. The figures are the [accruals'](/kasl-server/reference/accruals/), frozen
+once a pay period is closed.
+
+| Column | Type | What it is |
+| --- | --- | --- |
+| `date` | date | |
+| `currency` | text | An ISO 4217 code, or one [added to the installation](/kasl-server/reference/currencies-and-rates/#currencies). |
+| `amount` | text | Everything earned on the date in the currency, below zero when deductions are more than the rest. A decimal string, as money is everywhere in this API. |
+| `basis_amount` | text | Of it, ordinary time: hours, the day, or the date's share of a salary. |
+| `overtime_amount` | text | What time past a threshold came to on top. |
+| `piece_amount` | text | |
+| `bonus_amount` | text | |
+| `deduction_amount` | text | Written positive, and taken away in `amount`. |
+| `worked_seconds` | integer | |
+| `period_from` | date, nullable | The closed [pay period](/kasl-server/reference/pay-periods/) the date is in. Empty while its period is open. |
+| `period_to` | date, nullable | |
+| `closed_at` | instant, nullable | When it was closed. A row with one is final; a row without one can still move. |
 
 ## Tools that read only databases
 

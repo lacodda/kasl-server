@@ -20,6 +20,7 @@ $ curl -H "Authorization: Bearer $KASL_TOKEN" http://127.0.0.1:8080/api/v1/priva
            {"what":"notes on your days","detail":"what a manager wrote on one of your days, who wrote it and when - ..."},
            {"what":"reports","detail":"each day you report as finished, with the hours as they stood when you reported it, ..."},
            {"what":"notifications","detail":"what this server has told you - ... - and how far you have read; readable by you alone"},
+           {"what":"take-home share","detail":"what share of your pay reaches you, if you have said so - ...; readable by you alone, and not by the people given access to pay"},
            {"what":"pay terms","detail":"how you are paid - by the hour, by the day or by the month - at what rate, ...; readable by you and by the people given access to pay, each named here - not by an administrator or the manager of your department for being one"}],
  "never_collected":["keystrokes or what you type","window titles","which applications you run",
                     "screenshots or camera images","web pages you visit","file names or paths","your location"],

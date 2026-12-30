@@ -14,12 +14,14 @@ import { Segment, SegmentedControl } from '@/components/ui/segmented-control'
 const GUIDE: Record<ReadScope, string> = {
   hours: 'https://lacodda.github.io/kasl-server/guides/reading-hours-into-grafana/',
   metrics: 'https://lacodda.github.io/kasl-server/guides/watching-the-server-with-prometheus/',
+  earnings: 'https://lacodda.github.io/kasl-server/reference/earnings/',
 }
 
 /** What each scope's token is usually named after. */
 const PLACEHOLDER: Record<ReadScope, string> = {
   hours: 'Grafana',
   metrics: 'Prometheus',
+  earnings: 'Home ledger',
 }
 
 /** The colour each state is drawn in, as literal classes Tailwind can find. */

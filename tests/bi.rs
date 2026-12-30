@@ -71,13 +71,29 @@ const PUBLISHED_SUMMARY: &[&str] = &[
     "last_day",
 ];
 
-fn datasets() -> [(&'static str, &'static [&'static str], &'static [&'static str]); 4] {
+const PUBLISHED_EARNINGS: &[&str] = &[
+    "date",
+    "currency",
+    "amount",
+    "basis_amount",
+    "overtime_amount",
+    "piece_amount",
+    "bonus_amount",
+    "deduction_amount",
+    "worked_seconds",
+    "period_from",
+    "period_to",
+    "closed_at",
+];
+
+fn datasets() -> [(&'static str, &'static [&'static str], &'static [&'static str]); 5] {
     use kasl_server::bi;
     [
         ("people", PUBLISHED_PEOPLE, bi::PEOPLE),
         ("departments", PUBLISHED_DEPARTMENTS, bi::DEPARTMENTS),
         ("days", PUBLISHED_DAYS, bi::DAYS),
         ("summary", PUBLISHED_SUMMARY, bi::SUMMARY),
+        ("earnings", PUBLISHED_EARNINGS, bi::EARNINGS),
     ]
 }
 
@@ -294,7 +310,7 @@ async fn a_token_reads_exactly_what_its_owner_may_see() {
 }
 
 #[tokio::test]
-async fn only_someone_who_reads_the_team_gets_a_token() {
+async fn only_someone_who_reads_the_team_gets_a_token_for_its_hours() {
     let Some(server) = TestServer::start().await else { return };
     let cast = cast(&server).await;
 
@@ -302,8 +318,10 @@ async fn only_someone_who_reads_the_team_gets_a_token() {
         .post_with_cookie("/api/v1/read-tokens", cast.employee.as_deref(), json!({ "name": "mine", "scope": "hours" }))
         .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    // They have a list all the same: a token for their own pay is theirs to
+    // hold (ADR 0037).
     let (status, body) = server.get_with_cookie("/api/v1/read-tokens", cast.employee.as_deref()).await;
-    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!((status, body), (StatusCode::OK, json!([])));
 
     let (status, _, body) = server
         .post_with_cookie("/api/v1/read-tokens", cast.manager.as_deref(), json!({ "name": "   ", "scope": "hours" }))

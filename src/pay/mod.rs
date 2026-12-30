@@ -28,6 +28,7 @@ pub mod accrual;
 pub mod adjustment;
 pub mod bulk;
 pub mod currency;
+pub mod earnings;
 pub mod feed;
 pub mod overtime;
 pub mod overview;

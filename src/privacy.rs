@@ -198,6 +198,9 @@ fn read_by(scope: ReadScope) -> Option<Vec<&'static str>> {
         // The server's own health: requests by route pattern, the queue, the
         // process. No figure names a person (ADR 0026).
         ReadScope::Metrics => None,
+        // Its owner's own pay and nobody else's (ADR 0037): whoever reads
+        // this page and has such a token issued it themselves.
+        ReadScope::Earnings => None,
     }
 }
 
@@ -354,6 +357,13 @@ fn stored_at(level: PrivacyLevel) -> Vec<Stored> {
     stored.push(Stored {
         what: "notifications",
         detail: "what this server has told you - an alert about you, a note on one of your days, a day approved or returned, a machine added to or removed from your account, a change to who can read your pay, new terms of your pay without the amount, a change to this page - and how far you have read; readable by you alone",
+    });
+
+    // The person's own number about themselves, and the one thing about their
+    // pay the people who keep it cannot read (ADR 0037).
+    stored.push(Stored {
+        what: "take-home share",
+        detail: "what share of your pay reaches you, if you have said so - your own number, never worked out here; readable by you alone, and not by the people given access to pay",
     });
 
     // Listed at every level, like the notes: somebody with access to pay

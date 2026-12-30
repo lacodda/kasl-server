@@ -1,5 +1,6 @@
 //! Read tokens: the credential a tool reads the server with - a dashboard the
-//! team's hours (ADR 0025), Prometheus the server's own health (ADR 0026).
+//! team's hours (ADR 0025), Prometheus the server's own health (ADR 0026), a
+//! home ledger its owner's own pay (ADR 0037).
 //!
 //! A tool cannot sign in, so it presents a bearer token the way an agent does -
 //! but a read token is not an agent's. An agent's writes one person's days; a
@@ -31,7 +32,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
-    admin::{Reader, generate_token, require_manager_or_admin},
+    admin::{Reader, generate_token},
     app::AppState,
     audit,
     auth::{bearer_token, hash_token},
@@ -52,6 +53,9 @@ pub enum ReadScope {
     Hours,
     /// The server's own health: `/metrics`. Nobody's data.
     Metrics,
+    /// Its owner's own pay: `/api/bi/v1/earnings`. Never anybody else's,
+    /// whatever the owner's role or privilege.
+    Earnings,
 }
 
 impl ReadScope {
@@ -60,11 +64,13 @@ impl ReadScope {
     /// ends the reading at once.
     ///
     /// The hours are whoever reads the team on the screens; the server's health
-    /// describes the installation, which is the administrator's.
+    /// describes the installation, which is the administrator's; and what
+    /// somebody earned is theirs, whatever they are.
     pub fn held_by(self, role: UserRole) -> bool {
         match self {
             ReadScope::Hours => role != UserRole::Employee,
             ReadScope::Metrics => role == UserRole::Admin,
+            ReadScope::Earnings => true,
         }
     }
 }
@@ -86,6 +92,13 @@ pub struct Metrics;
 
 impl Scope for Metrics {
     const SCOPE: ReadScope = ReadScope::Metrics;
+}
+
+/// The marker for [`ReadScope::Earnings`].
+pub struct Earnings;
+
+impl Scope for Earnings {
+    const SCOPE: ReadScope = ReadScope::Earnings;
 }
 
 /// A request made with a live read token of scope `S`.
@@ -188,9 +201,10 @@ pub struct IssuedToken {
 
 /// `GET /api/v1/read-tokens` - the caller's tokens, or every token to an
 /// administrator, live ones first.
+///
+/// No role is asked: an employee may hold a token for their own pay, and so
+/// has a list.
 pub async fn list(State(state): State<AppState>, user: CurrentUser) -> Result<impl IntoResponse, ApiError> {
-    require_manager_or_admin(&user)?;
-
     let tokens: Vec<TokenRow> = sqlx::query_as(
         "SELECT t.id, t.name, t.scope, t.owner_id, u.display_name AS owner, t.created_at, t.last_used_at, t.revoked_at
          FROM read_tokens t
@@ -206,10 +220,9 @@ pub async fn list(State(state): State<AppState>, user: CurrentUser) -> Result<im
     Ok(Json(tokens))
 }
 
-/// `POST /api/v1/read-tokens` - issues the caller a token of their own.
+/// `POST /api/v1/read-tokens` - issues the caller a token of their own, of any
+/// scope their role may hold.
 pub async fn issue(State(state): State<AppState>, user: CurrentUser, Json(new): Json<NewToken>) -> Result<impl IntoResponse, ApiError> {
-    require_manager_or_admin(&user)?;
-
     let name = new.name.trim();
     if name.is_empty() {
         return Err(ApiError::bad_request("a token needs a name; what will read with it is the usual one"));
@@ -258,7 +271,6 @@ pub async fn issue(State(state): State<AppState>, user: CurrentUser, Json(new): 
 /// Idempotent the way revoking an agent is: a second revoke changes nothing,
 /// and does not move the moment access ended.
 pub async fn revoke(State(state): State<AppState>, user: CurrentUser, Path(id): Path<Uuid>) -> Result<impl IntoResponse, ApiError> {
-    require_manager_or_admin(&user)?;
     let is_admin = user.role == UserRole::Admin;
 
     let revoked: Option<String> =
@@ -272,7 +284,7 @@ pub async fn revoke(State(state): State<AppState>, user: CurrentUser, Path(id): 
     if revoked.is_none() {
         // Already revoked, or not this caller's to revoke. Somebody else's
         // token is answered as one that does not exist: whose tokens exist is
-        // not a manager's to learn by probing ids.
+        // nobody's to learn by probing ids.
         let theirs: Option<Uuid> = sqlx::query_scalar("SELECT id FROM read_tokens WHERE id = $1 AND ($2 OR owner_id = $3)")
             .bind(id)
             .bind(is_admin)
@@ -324,5 +336,9 @@ mod tests {
         assert!(!ReadScope::Metrics.held_by(UserRole::Employee));
         assert!(!ReadScope::Metrics.held_by(UserRole::Manager));
         assert!(ReadScope::Metrics.held_by(UserRole::Admin));
+
+        for role in [UserRole::Employee, UserRole::Manager, UserRole::Admin] {
+            assert!(ReadScope::Earnings.held_by(role), "what somebody earned is theirs: {role:?}");
+        }
     }
 }

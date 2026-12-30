@@ -46,7 +46,7 @@ $ curl -H "Cookie: kasl_session=..." \
     "status":"accrued","rate_id":3,"rate":"4.50","currency":"USD","amount":"54.00"}],
  "adjustments":[
    {"id":7,"date":"2026-10-08","kind":"bonus","amount":"150.00","currency":"USD","note":"Release"}],
- "totals":[{"currency":"USD","amount":"1154.00","piece_amount":"54.00","bonus_amount":"150.00","deduction_amount":"0.00",
+ "totals":[{"currency":"USD","amount":"1154.00","basis_amount":"800.00","overtime_amount":"150.00","piece_amount":"54.00","bonus_amount":"150.00","deduction_amount":"0.00",
             "worked_seconds":162000,"overtime_seconds":18000}],
  "in_base":null,
  "not_accrued":{"no_terms_seconds":0,"open_days":0,"no_rate_pieces":0},
@@ -187,8 +187,9 @@ positive; `kind` says which way it goes.
 One entry per currency: what is earned stays in the currency it was earned in.
 `amount` is everything accrued in that currency - the
 dates and the pieces, with the bonuses added and the deductions taken away -
-and may be below zero. `piece_amount`, `bonus_amount` and `deduction_amount`
-say what each layer came to, the deductions written positive;
+and may be below zero. `basis_amount` and `overtime_amount` say what the dates
+came to for ordinary time and past a threshold; `piece_amount`, `bonus_amount`
+and `deduction_amount` what each layer did, the deductions written positive;
 `worked_seconds` and `overtime_seconds` count the dates accrued in it.
 
 `in_base` is everything read in the installation's
@@ -215,7 +216,7 @@ have changed.
 | the person | their own, at `GET /api/v1/me/accruals` |
 | [the finance privilege](/kasl-server/reference/access-to-pay/) | anybody's, at `GET /api/v1/users/{id}/accruals` |
 | the manager of a department, an administrator | nothing for the role alone (`403`) |
-| a [read token](/kasl-server/reference/the-bi-api/) | nothing |
+| a [read token](/kasl-server/reference/the-bi-api/#earnings) of scope `earnings` | its owner's own totals, date by date; another scope reads nothing |
 
 A holder reading somebody else's accruals is recorded in
 [the audit log](/kasl-server/reference/the-audit-log/) as `accruals.viewed`,

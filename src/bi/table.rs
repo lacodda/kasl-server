@@ -24,6 +24,10 @@ pub enum Value {
     Int(i64),
     /// A share of a full day.
     Share(Decimal),
+    /// An amount of money, already written with its currency's places. Text in
+    /// both encodings: a JSON number is a float in whatever reads it, and
+    /// money is not (ADR 0027).
+    Money(String),
     Date(NaiveDate),
     /// A moment, written in UTC to the second.
     Instant(DateTime<Utc>),
@@ -63,6 +67,9 @@ impl Value {
             // Spelled as the JSON spells it - `1.0`, `0.5` - so the two
             // encodings never disagree about a value.
             Value::Share(share) => serde_json::to_string(share).expect("a decimal always serializes"),
+            // Not defused as text is: a deduction begins with a minus and is
+            // a number, which is what a spreadsheet should take it for.
+            Value::Money(amount) => amount.clone(),
             Value::Date(date) => date.to_string(),
             Value::Instant(instant) => Self::instant_text(instant),
             Value::Flag(flag) => flag.to_string(),
@@ -78,6 +85,7 @@ impl Serialize for Value {
             Value::Text(text) => serializer.serialize_str(text),
             Value::Int(number) => serializer.serialize_i64(*number),
             Value::Share(share) => Serialize::serialize(share, serializer),
+            Value::Money(amount) => serializer.serialize_str(amount),
             Value::Date(date) => date.serialize(serializer),
             Value::Instant(instant) => serializer.serialize_str(&Self::instant_text(instant)),
             Value::Flag(flag) => serializer.serialize_bool(*flag),
