@@ -543,6 +543,25 @@ async fn the_employee_sees_their_own_week_in_detail() {
     assert_eq!(status, StatusCode::FORBIDDEN);
 }
 
+/// On every connection the seeding used: a statement prepared there is kept with
+/// the types it was first sent with, and the next caller has to fit them.
+#[tokio::test]
+async fn the_employee_can_change_the_share_the_demo_set_for_them() {
+    let Some((server, _)) = demo_server().await else { return };
+    let cookie = signed_in(&server, &showcased(UserRole::Employee)).await;
+
+    let (_, month) = server.get_with_cookie("/api/v1/me/earnings", Some(&cookie)).await;
+    assert_eq!(month["earned"]["take_home"]["percent"], "78", "{month}");
+    for percent in ["80", "78.5", "80", "78.5", "80", "78.5", "80", "78.5"] {
+        let (status, _, body) = server
+            .put_with_cookie("/api/v1/me/take-home", Some(&cookie), json!({ "percent": percent }))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    let (_, month) = server.get_with_cookie("/api/v1/me/earnings", Some(&cookie)).await;
+    assert_eq!(month["earned"]["take_home"]["percent"], "78.5", "{month}");
+}
+
 #[tokio::test]
 async fn a_real_agent_can_report_into_the_demo() {
     // The tokens are documented so a kasl can be pointed at the demo and its

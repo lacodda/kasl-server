@@ -561,17 +561,27 @@ fn parse_percent(text: &str) -> Result<Decimal, ApiError> {
     Ok(percent)
 }
 
+/// Writes the share down, for the person themselves and for the demo's.
+///
+/// One function because a connection keeps a prepared statement by its text,
+/// and with it the types it was first sent with. The demo wrote the same text
+/// with an integer in it, and from then on that connection refused a decimal.
+pub(crate) async fn set_take_home_percent(pool: &PgPool, user_id: Uuid, percent: Option<Decimal>) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE users SET take_home_percent = $2 WHERE id = $1")
+        .bind(user_id)
+        .bind(percent)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
 /// Sets what share of their pay reaches the person, or unsets it.
 ///
 /// Theirs alone: nobody else's screen or API answers it, whoever keeps the pay
 /// included, and it is not in the audit log - it changes nothing about anybody.
 pub async fn put_take_home(State(state): State<AppState>, user: CurrentUser, Json(input): Json<NewTakeHome>) -> Result<impl IntoResponse, ApiError> {
     let percent = input.percent.as_deref().map(parse_percent).transpose()?;
-    sqlx::query("UPDATE users SET take_home_percent = $2 WHERE id = $1")
-        .bind(user.user_id)
-        .bind(percent)
-        .execute(&state.pool)
-        .await?;
+    set_take_home_percent(&state.pool, user.user_id, percent).await?;
     Ok(Json(serde_json::json!({ "percent": percent.map(|percent| percent.to_string()) })))
 }
 

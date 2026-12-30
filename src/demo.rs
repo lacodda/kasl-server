@@ -45,6 +45,7 @@ use crate::{
         accrual::first_of_month,
         adjustment,
         currency::{Currencies, Currency},
+        earnings,
         overtime::{LadderWire, OvertimeWire, StepWire},
         period::{self, Kind as PeriodKind},
         piece, rates,
@@ -936,11 +937,7 @@ pub async fn seed(pool: &PgPool, now: DateTime<Utc>) -> Result<Seeded> {
     seeded.piece_work += seed_piecework(pool, member(PIECEWORKER), bookkeeper, rated_from).await?;
 
     seeded.exchange_rates = seed_rates(pool, bookkeeper, rated_from).await?;
-    sqlx::query("UPDATE users SET take_home_percent = $2 WHERE id = $1")
-        .bind(member(EMPLOYEE))
-        .bind(TAKE_HOME_PERCENT)
-        .execute(pool)
-        .await?;
+    earnings::set_take_home_percent(pool, member(EMPLOYEE), Some(TAKE_HOME_PERCENT.into())).await?;
 
     // Pay periods over the history, and money by hand in them; then every
     // period that has ended is closed but the last, so a visitor finds
