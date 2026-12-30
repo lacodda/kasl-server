@@ -66,6 +66,9 @@ services:
       # anywhere. It refuses to start on a database that holds real accounts,
       # so a flag forgotten here cannot turn an installation into a demo.
       KASL_DEMO: ${KASL_DEMO:-false}
+      # `ecb` or `cbr` to fetch that bank's exchange rates every day. Left
+      # empty, the server asks nobody for anything.
+      KASL_RATES: ${KASL_RATES:-}
       RUST_LOG: ${RUST_LOG:-kasl_server=info,tower_http=info}
     ports:
       - "${KASL_PORT:-8080}:8080"

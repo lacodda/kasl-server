@@ -20,7 +20,7 @@ stays, and keeps governing the dates before the raise. The reasoning is in
 | `effective_from` | the first date the version applies to |
 | `basis` | `hourly` (per hour worked), `daily` (per day worked) or `monthly` (a salary, prorated by the norm) |
 | `rate` | the amount per hour, day or month, as a decimal **string** |
-| `currency` | an ISO 4217 code |
+| `currency` | an ISO 4217 code, or [one added here](/kasl-server/reference/currencies-and-rates/#currencies) |
 | `note` | why the terms changed, optional - read by the person too |
 | `overtime` | what an hour beyond the ordinary pays - see [overtime](#overtime) |
 | `state` | where the version stands today - see below |
@@ -90,7 +90,8 @@ the state of another: the one it follows becomes `ended`, the one it corrects
 - **The currency is ISO 4217**, in either case: `usd` is stored as `USD`. A
   retired code is refused with its successor named (`HRK has been replaced by
   EUR`), and so are codes that are not money anybody is paid in - gold, test
-  codes, `XXX`. Units outside the standard, such as a stablecoin, are refused.
+  codes, `XXX`. A unit outside the standard, such as a stablecoin, is refused
+  until it is [added](/kasl-server/reference/currencies-and-rates/#currencies).
   A rate is written back with its currency's minor unit: `"25.50"` dollars,
   `"350000"` yen, `"0.125"` dinars.
 - **Unknown fields are refused** with `422`, so a note sent as `notes` does not

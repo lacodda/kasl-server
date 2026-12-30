@@ -80,8 +80,11 @@ destination under the label the operator gave it.
   the web UI answers.
 - **`status`** - the HTTP status, as a number.
 - **`task`** - `alert_sweep`, the pass that raises and clears
-  [alerts](/kasl-server/reference/what-needs-attention/) every five minutes, and
-  `webhook_dispatch`, the pass that sends [webhooks](/kasl-server/reference/webhooks/).
+  [alerts](/kasl-server/reference/what-needs-attention/) every five minutes;
+  `webhook_dispatch`, the pass that sends [webhooks](/kasl-server/reference/webhooks/);
+  and `rate_fetch`, the pass that asks a bank for its
+  [exchange rates](/kasl-server/reference/currencies-and-rates/#rates-from-a-bank)
+  every three hours, where the operator named one.
 - **`destination`** - the label from `KASL_WEBHOOK_<NAME>`, lower-cased, as the
   webhooks screen shows it. Never the address.
 

@@ -32,15 +32,15 @@ use axum::{
     response::IntoResponse,
 };
 use chrono::{DateTime, NaiveDate, Utc};
-use iso_currency::Currency;
 use rust_decimal::{Decimal, RoundingStrategy};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use uuid::Uuid;
 
 use super::{
+    currency::{Currencies, Currency},
     period,
-    terms::{self, RATE_SCALE, clean_note, email_of, parse_currency, parse_rate},
+    terms::{self, clean_note, email_of, parse_rate},
 };
 use crate::{
     app::AppState,
@@ -146,12 +146,12 @@ pub struct CheckedRate {
 }
 
 impl NewRate {
-    pub fn check(self) -> Result<CheckedRate, ApiError> {
+    pub fn check(self, currencies: &Currencies) -> Result<CheckedRate, ApiError> {
         Ok(CheckedRate {
             unit: parse_unit(&self.unit)?,
             effective_from: self.effective_from,
             rate: parse_rate(&self.rate)?,
-            currency: parse_currency(&self.currency)?,
+            currency: currencies.parse(&self.currency)?,
             note: clean_note(self.note)?,
         })
     }
@@ -213,6 +213,7 @@ pub struct RateView {
 pub async fn rate_history(pool: &PgPool, user_id: Uuid) -> Result<RateHistory, ApiError> {
     let rates = rates_of(pool, user_id).await?;
     let today = Norm::today(pool).await?;
+    let currencies = Currencies::load(pool).await?;
     let mut units: Vec<UnitRates> = Vec::new();
     for unit in rates.chunk_by(|a, b| a.unit == b.unit) {
         units.push(UnitRates {
@@ -222,7 +223,7 @@ pub async fn rate_history(pool: &PgPool, user_id: Uuid) -> Result<RateHistory, A
                 .map(|rate| RateView {
                     id: rate.id,
                     effective_from: rate.effective_from,
-                    rate: terms::written(rate.rate, &rate.currency),
+                    rate: currencies.written(rate.rate, &rate.currency),
                     currency: rate.currency.clone(),
                     note: rate.note.clone(),
                     state: history::standing(rate, unit, today),
@@ -269,10 +270,11 @@ pub async fn record_rate(
     Json(input): Json<NewRate>,
 ) -> Result<impl IntoResponse, ApiError> {
     user.require_finance()?;
-    let rate = input.check()?;
     let email = email_of(&state.pool, target).await?;
 
     let mut tx = state.pool.begin().await?;
+    period::hold(&mut tx).await?;
+    let rate = input.check(&Currencies::load_in(&mut tx).await?)?;
     period::require_open(&mut tx, &[rate.effective_from], "a piece rate starting").await?;
     let id = write_rate(&mut *tx, target, &rate, user.user_id).await?;
     tx.commit().await?;
@@ -739,7 +741,7 @@ pub struct RateRef {
 }
 
 /// Prices every counted entry given.
-pub fn price(entries: &[Entry], rates: &[Rate]) -> Vec<Priced> {
+pub fn price(entries: &[Entry], rates: &[Rate], currencies: &Currencies) -> Vec<Priced> {
     entries
         .iter()
         .filter(|entry| entry.counted())
@@ -752,7 +754,7 @@ pub fn price(entries: &[Entry], rates: &[Rate]) -> Vec<Priced> {
                 quantity: entry.quantity,
                 task_group: entry.task_group,
                 status: if rate.is_some() { PieceStatus::Accrued } else { PieceStatus::NoRate },
-                amount: rate.map(|rate| round(entry.quantity * rate.rate, minor_unit(&rate.currency))),
+                amount: rate.map(|rate| round(entry.quantity * rate.rate, currencies.places(&rate.currency))),
                 rate: rate.map(|rate| RateRef {
                     id: rate.id,
                     rate: rate.rate,
@@ -781,7 +783,7 @@ pub struct PieceView {
 }
 
 impl PieceView {
-    pub fn of(priced: &Priced, names: &HashMap<i32, String>) -> Self {
+    pub fn of(priced: &Priced, names: &HashMap<i32, String>, currencies: &Currencies) -> Self {
         let currency = priced.rate.as_ref().map(|rate| rate.currency.clone());
         Self {
             entry: priced.entry,
@@ -791,20 +793,14 @@ impl PieceView {
             task: task_ref(priced.task_group, names),
             status: priced.status,
             rate_id: priced.rate.as_ref().map(|rate| rate.id),
-            rate: priced.rate.as_ref().map(|rate| terms::written(rate.rate, &rate.currency)),
+            rate: priced.rate.as_ref().map(|rate| currencies.written(rate.rate, &rate.currency)),
             amount: priced
                 .amount
                 .zip(currency.as_deref())
-                .map(|(amount, currency)| terms::written(amount, currency)),
+                .map(|(amount, currency)| currencies.written(amount, currency)),
             currency,
         }
     }
-}
-
-/// The places a currency's amounts are rounded to - as an accrual's lines
-/// are.
-fn minor_unit(currency: &str) -> u32 {
-    Currency::from_code(currency).and_then(Currency::exponent).map_or(RATE_SCALE, u32::from)
 }
 
 /// Rounds once, half a cent and up going up - as an accrual's lines do.
@@ -870,6 +866,7 @@ mod tests {
                 entry(3, "2026-11-16", "illustration", "1"),
             ],
             &rates,
+            &Currencies::default(),
         );
         let amounts: Vec<Option<Decimal>> = priced.iter().map(|priced| priced.amount).collect();
         assert_eq!(
@@ -883,7 +880,7 @@ mod tests {
     #[test]
     fn a_unit_with_no_rate_on_its_date_is_said_so_not_priced_at_zero() {
         let rates = [rate(1, "page", "2026-11-16", "5", "EUR")];
-        let priced = price(&[entry(1, "2026-11-13", "page", "3")], &rates);
+        let priced = price(&[entry(1, "2026-11-13", "page", "3")], &rates, &Currencies::default());
         assert_eq!(priced[0].status, PieceStatus::NoRate);
         assert_eq!(priced[0].amount, None);
     }
@@ -899,7 +896,7 @@ mod tests {
         kept.corrected_by = Some(4);
         let mut withdrawn = entry(4, "2026-11-14", "page", "0");
         withdrawn.corrects = Some(3);
-        let priced = price(&[wrong, right, kept, withdrawn], &rates);
+        let priced = price(&[wrong, right, kept, withdrawn], &rates, &Currencies::default());
         let counted: Vec<i64> = priced.iter().map(|priced| priced.entry).collect();
         assert_eq!(counted, [2], "only the correction counts; the withdrawal takes the 14th away");
     }
@@ -907,7 +904,11 @@ mod tests {
     #[test]
     fn amounts_round_once_to_the_currency() {
         let rates = [rate(1, "page", "2026-01-01", "3.3333", "USD"), rate(2, "ticket", "2026-01-01", "1250", "JPY")];
-        let priced = price(&[entry(1, "2026-11-13", "page", "3"), entry(2, "2026-11-13", "ticket", "1.5")], &rates);
+        let priced = price(
+            &[entry(1, "2026-11-13", "page", "3"), entry(2, "2026-11-13", "ticket", "1.5")],
+            &rates,
+            &Currencies::default(),
+        );
         assert_eq!(priced[0].amount, Some(decimal("10.00")), "9.9999 rounds up to the cent");
         assert_eq!(priced[1].amount, Some(decimal("1875")), "yen have no minor unit");
     }

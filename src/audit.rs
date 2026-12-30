@@ -103,6 +103,14 @@ pub mod action {
     pub const PAY_PERIOD_REOPENED: &str = "pay_period.reopened";
     /// A close read whole: everybody's money in the period, frozen and now.
     pub const PAY_PERIOD_VIEWED: &str = "pay_period.viewed";
+    /// A currency no standard lists added, or one added renamed or recounted.
+    pub const CURRENCY_CHANGED: &str = "currency.changed";
+    pub const CURRENCY_REMOVED: &str = "currency.removed";
+    /// The currency totals are also given in, chosen or unset.
+    pub const BASE_CURRENCY_CHANGED: &str = "base_currency.changed";
+    /// What a currency is worth, entered by hand. The rate is in it: that is
+    /// nobody's pay.
+    pub const EXCHANGE_RATE_RECORDED: &str = "exchange_rate.recorded";
     /// The finance privilege given to somebody: from here on they read and
     /// write everybody's money (ADR 0033). `details.recovery` says an
     /// administrator gave it because nobody active held it; an entry with no

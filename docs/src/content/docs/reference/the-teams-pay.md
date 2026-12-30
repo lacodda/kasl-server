@@ -16,12 +16,13 @@ $ curl -H "Cookie: kasl_session=..." \
 {"from":"2026-11-16","to":"2026-11-30","as_of":"2026-12-11",
  "totals":[{"currency":"EUR","amount":"9320.00","piece_amount":"0.00","bonus_amount":"150.00",
             "deduction_amount":"0.00","worked_seconds":604800,"overtime_seconds":14400}],
+ "in_base":null,
  "people":[
    {"id":"9dce4dd0-...","email":"daniel.okafor@example.com","display_name":"Daniel Okafor",
     "role":"manager","active":true,"finance":false,"department":"Design",
     "terms":{"id":5,"effective_from":"2026-10-05","basis":"monthly","rate":"6200.00","currency":"EUR", ...},
     "next_terms":{"id":12,"effective_from":"2027-01-01","basis":"monthly","rate":"6500.00","currency":"EUR", ...},
-    "totals":[{"currency":"EUR","amount":"3100.00", ...}],
+    "totals":[{"currency":"EUR","amount":"3100.00", ...}],"in_base":null,
     "not_accrued":{"no_terms_seconds":0,"open_days":0,"no_rate_pieces":0}}, ...]}
 ```
 
@@ -34,8 +35,10 @@ $ curl -H "Cookie: kasl_session=..." \
   the same code. Dates in a closed
   [pay period](/kasl-server/reference/pay-periods/) come from what the close
   froze.
-- `totals` at the top is everybody's, added up by currency. Amounts in two
-  currencies are never added.
+- `totals` at the top is everybody's, added up by currency.
+- `in_base`, at the top and for each person, is the same money read in the
+  [base currency](/kasl-server/reference/currencies-and-rates/#the-base-currency);
+  `null` while none is set.
 
 Everybody is listed, by name, deactivated people included: a leaver is still
 paid for their last month. `from` and `to` are dates, both included, at most

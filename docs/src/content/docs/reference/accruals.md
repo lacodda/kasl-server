@@ -48,6 +48,7 @@ $ curl -H "Cookie: kasl_session=..." \
    {"id":7,"date":"2026-10-08","kind":"bonus","amount":"150.00","currency":"USD","note":"Release"}],
  "totals":[{"currency":"USD","amount":"1154.00","piece_amount":"54.00","bonus_amount":"150.00","deduction_amount":"0.00",
             "worked_seconds":162000,"overtime_seconds":18000}],
+ "in_base":null,
  "not_accrued":{"no_terms_seconds":0,"open_days":0,"no_rate_pieces":0},
  "closed_periods":[]}
 ```
@@ -183,12 +184,17 @@ positive; `kind` says which way it goes.
 
 ## Totals
 
-One entry per currency: amounts in two currencies are never added, until
-exchange rates exist. `amount` is everything accrued in that currency - the
+One entry per currency: what is earned stays in the currency it was earned in.
+`amount` is everything accrued in that currency - the
 dates and the pieces, with the bonuses added and the deductions taken away -
 and may be below zero. `piece_amount`, `bonus_amount` and `deduction_amount`
 say what each layer came to, the deductions written positive;
 `worked_seconds` and `overtime_seconds` count the dates accrued in it.
+
+`in_base` is everything read in the installation's
+[base currency](/kasl-server/reference/currencies-and-rates/#the-base-currency),
+each date at its own rate, with whatever had no rate listed beside it; `null`
+while no base is set.
 
 ## Closed pay periods
 
@@ -214,8 +220,3 @@ have changed.
 A holder reading somebody else's accruals is recorded in
 [the audit log](/kasl-server/reference/the-audit-log/) as `accruals.viewed`,
 with the range and never an amount.
-
-## What it does not do yet
-
-- **Amounts in different currencies are never added**: `totals` has one entry
-  per currency until exchange rates exist.

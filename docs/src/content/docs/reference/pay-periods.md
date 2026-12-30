@@ -114,7 +114,8 @@ would have moved is frozen already.
 $ curl -H "Cookie: kasl_session=..." http://127.0.0.1:8080/api/v1/pay-periods/3
 {"id":3,"starts_on":"2026-11-01","ends_on":"2026-11-15",
  "closed_at":"2026-11-17T08:40:51Z","closed_by":{"id":"...","name":"Anna"},"reopened":null,
- "totals":{"frozen":[{"currency":"USD","amount":"2380.00", "...":"..."}],"now":[{"currency":"USD","amount":"2672.00", "...":"..."}]},
+ "totals":{"frozen":[{"currency":"USD","amount":"2380.00", "...":"..."}],"now":[{"currency":"USD","amount":"2672.00", "...":"..."}],
+           "frozen_in_base":null},
  "people":[
    {"user_id":"...","name":"Tomas Verhoeven","email":"tomas@example.com",
     "frozen":{"totals":[{"currency":"USD","amount":"2380.00", "...":"..."}],"not_accrued":{"no_terms_seconds":0,"open_days":0,"no_rate_pieces":0}},
@@ -130,6 +131,12 @@ period. Somebody whose first figures in the period arrived after the close is
 listed with nothing frozen. A person's figures date by date are in their
 [accruals](/kasl-server/reference/accruals/#closed-pay-periods) over the
 period's dates.
+
+`frozen_in_base`, and `in_base` inside each person's `frozen` and `now`, read
+the same money in the
+[base currency](/kasl-server/reference/currencies-and-rates/#the-base-currency);
+`null` while none is set. Only the reading moves when a rate is entered later:
+`changed` is about the money itself.
 
 ## Reopening the last one
 

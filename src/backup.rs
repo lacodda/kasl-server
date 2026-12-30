@@ -42,7 +42,7 @@ use std::io::{BufRead, Write};
 /// from here, so a backup of an installation's production calendar restored as
 /// an installation with no calendar at all - a full header, a plausible row
 /// count, and the norms silently wrong on every holiday.
-pub const TABLES: [&str; 24] = [
+pub const TABLES: [&str; 26] = [
     "users",
     "departments",
     "agents",
@@ -74,6 +74,12 @@ pub const TABLES: [&str; 24] = [
     // back money that moves under periods long since paid (ADR 0032).
     "pay_period_closes",
     "pay_period_figures",
+    // The currencies no standard lists, without which amounts written in them
+    // would lose the places they are counted in; and what each currency was
+    // worth on each date - entered by somebody, or published by a bank that
+    // may not be asked again (ADR 0036).
+    "currencies",
+    "exchange_rates",
     "workdays",
     "pauses",
     "tasks",

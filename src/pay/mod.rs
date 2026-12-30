@@ -13,7 +13,9 @@
 //! piecework (ADR 0031) and one-off bonuses and deductions (ADR 0032).
 //!
 //! The money is derived on every read until its pay period is closed; from
-//! then on it is what the close froze (ADR 0032).
+//! then on it is what the close froze (ADR 0032). It stays in the currency it
+//! was earned in; where an installation has chosen a base currency, the same
+//! money is also read in that one (ADR 0036).
 //!
 //! Each person reads their own. Everybody's is read and written by whoever
 //! holds the finance privilege - one person at a time, or the team at once
@@ -25,8 +27,11 @@ pub mod access;
 pub mod accrual;
 pub mod adjustment;
 pub mod bulk;
+pub mod currency;
+pub mod feed;
 pub mod overtime;
 pub mod overview;
 pub mod period;
 pub mod piece;
+pub mod rates;
 pub mod terms;

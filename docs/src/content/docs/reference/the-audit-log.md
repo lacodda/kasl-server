@@ -61,7 +61,11 @@ corrects, and reading somebody else's is `adjustments.viewed`.
 `pay_schedule.changed`, `pay_period.closed` with the dates and how many
 people's figures were frozen, `pay_period.reopened` with the reason, and
 `pay_period.viewed` for reading a close - everybody's money in it.
-No entry carries a rate, a quantity or an amount: who reads this log and who
+[Currencies and exchange rates](/kasl-server/reference/currencies-and-rates/)
+leave `currency.changed`, `currency.removed`, `base_currency.changed` and
+`exchange_rate.recorded`, the last with the rate itself: what a euro is worth
+is nobody's pay.
+No entry about somebody's pay carries a rate, a quantity or an amount: who reads this log and who
 reads the money are different people unless an administrator was also given
 access to pay. That access itself is `finance.granted` and
 `finance.withdrawn`, naming whom it was given to or taken from, with

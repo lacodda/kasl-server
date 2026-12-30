@@ -46,7 +46,6 @@ use axum::{
 use std::collections::HashMap;
 
 use chrono::{Datelike, Duration, NaiveDate};
-use iso_currency::Currency;
 use rust_decimal::{Decimal, RoundingStrategy};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
@@ -54,9 +53,11 @@ use uuid::Uuid;
 
 use super::{
     adjustment::{self, Counted},
+    currency::Currencies,
     overtime::{Ladder, Overtime},
     period,
     piece::{self, PieceStatus, PieceView, Priced},
+    rates::{InBase, Money},
     terms::{self, Basis, RATE_SCALE, Version, in_force},
 };
 use crate::{
@@ -201,6 +202,8 @@ pub struct Inputs<'a> {
     pub calendar: &'a Calendar,
     pub norm: &'a Norm,
     pub versions: &'a [Version],
+    /// How many places each currency is rounded to.
+    pub currencies: &'a Currencies,
 }
 
 /// The Monday of a date's week. Weeks run Monday to Sunday here, as they do
@@ -307,7 +310,7 @@ fn accrue_day(inputs: &Inputs, day: &Worked, week_norm: i64, ordinary_before: i6
         Some(_) => Status::Accrued,
     };
     if let (Status::Accrued, Some(version)) = (accrual.status, version) {
-        let minor = minor_unit(&version.currency);
+        let minor = inputs.currencies.places(&version.currency);
         accrual.lines = match version.basis {
             Basis::Hourly => hourly_lines(&stretches, version.rate, minor),
             Basis::Daily => {
@@ -431,13 +434,6 @@ fn day_seconds(norm_seconds: i64, standard_hours: Decimal, work_rate: Decimal) -
     }
     let own = super::overtime::hours_to_seconds(standard_hours * work_rate);
     if own > 0 { own } else { super::overtime::hours_to_seconds(standard_hours) }
-}
-
-/// The places a currency's amounts are rounded to.
-fn minor_unit(currency: &str) -> u32 {
-    // A version's currency was checked against the list when it was written;
-    // a code the list has since dropped keeps the places the rate is stored to.
-    Currency::from_code(currency).and_then(Currency::exponent).map_or(RATE_SCALE, u32::from)
 }
 
 /// Rounds an amount once, the way a person checking it with a calculator
@@ -634,6 +630,21 @@ impl Figures {
         }
     }
 
+    /// Every amount here with its date and currency, a deduction below zero:
+    /// what a conversion reads.
+    fn dated_amounts(&self) -> Vec<(NaiveDate, &str, Decimal)> {
+        let days = self
+            .days
+            .iter()
+            .filter_map(|day| Some((day.date, day.terms.as_ref()?.currency.as_str(), day.amount?)));
+        let pieces = self
+            .pieces
+            .iter()
+            .filter_map(|piece| Some((piece.date, piece.rate.as_ref()?.currency.as_str(), piece.amount?)));
+        let adjustments = self.adjustments.iter().map(|entry| (entry.date, entry.currency.as_str(), entry.signed()));
+        days.chain(pieces).chain(adjustments).collect()
+    }
+
     /// Adds `other` to these, keeping everything in date order.
     pub fn append(&mut self, other: Figures) {
         self.days.extend(other.days);
@@ -660,9 +671,12 @@ pub struct Accruals {
     /// the other layer (ADR 0032).
     pub adjustments: Vec<AdjustmentView>,
     /// What the accrued dates, pieces, bonuses and deductions came to, one
-    /// entry per currency: amounts in two currencies are never added
-    /// (exchange rates are a later version).
+    /// entry per currency: what is earned stays in the currency it was earned
+    /// in.
     pub totals: Vec<Total>,
+    /// The same money read in the installation's base currency, each date at
+    /// its own rate; absent while no base is set (ADR 0036).
+    pub in_base: Option<InBase>,
     /// What was worked and not priced, and why.
     pub not_accrued: NotAccrued,
     /// The closed pay periods the range reaches into, oldest first. Their
@@ -740,8 +754,8 @@ pub struct Total {
 ///
 /// Added from the amounts as written, which are exact: every one is already
 /// rounded, so the sum is the sum of what the people's own pages show.
-pub fn added_up<'a>(each: impl IntoIterator<Item = &'a Total>) -> Vec<Total> {
-    // Written by `terms::written` a moment ago. A sum that quietly left one
+pub fn added_up<'a>(each: impl IntoIterator<Item = &'a Total>, currencies: &Currencies) -> Vec<Total> {
+    // Written by `Currencies::written` a moment ago. A sum that quietly left one
     // out would be a wrong total, so one that cannot be read is not skipped.
     let exact = |amount: &str| Decimal::from_str_exact(amount).expect("a total is written as an exact decimal");
     let mut sums: Vec<(String, Sums)> = Vec::new();
@@ -754,18 +768,18 @@ pub fn added_up<'a>(each: impl IntoIterator<Item = &'a Total>) -> Vec<Total> {
         sum.worked_seconds += total.worked_seconds;
         sum.overtime_seconds += total.overtime_seconds;
     }
-    totals_of(sums)
+    totals_of(sums, currencies)
 }
 
 /// The sums as the API writes them, in the order of their currencies.
-fn totals_of(mut sums: Vec<(String, Sums)>) -> Vec<Total> {
+fn totals_of(mut sums: Vec<(String, Sums)>, currencies: &Currencies) -> Vec<Total> {
     sums.sort_by(|a, b| a.0.cmp(&b.0));
     sums.into_iter()
         .map(|(currency, sums)| Total {
-            amount: terms::written(sums.amount, &currency),
-            piece_amount: terms::written(sums.piece_amount, &currency),
-            bonus_amount: terms::written(sums.bonus_amount, &currency),
-            deduction_amount: terms::written(sums.deduction_amount, &currency),
+            amount: currencies.written(sums.amount, &currency),
+            piece_amount: currencies.written(sums.piece_amount, &currency),
+            bonus_amount: currencies.written(sums.bonus_amount, &currency),
+            deduction_amount: currencies.written(sums.deduction_amount, &currency),
             currency,
             worked_seconds: sums.worked_seconds,
             overtime_seconds: sums.overtime_seconds,
@@ -808,7 +822,7 @@ fn sums_of<'a>(totals: &'a mut Vec<(String, Sums)>, currency: &str) -> &'a mut S
 }
 
 impl DayView {
-    fn from_accrual(accrual: DayAccrual) -> Self {
+    fn from_accrual(accrual: DayAccrual, currencies: &Currencies) -> Self {
         let currency = accrual.terms.as_ref().map(|terms| terms.currency.clone()).unwrap_or_default();
         Self {
             date: accrual.date,
@@ -826,12 +840,12 @@ impl DayView {
                     seconds: line.seconds,
                     of_seconds: line.of_seconds,
                     share: line.share.map(|share| share.normalize().to_string()),
-                    rate: terms::written(line.rate, &currency),
+                    rate: currencies.written(line.rate, &currency),
                     multiplier: line.multiplier.normalize().to_string(),
-                    amount: terms::written(line.amount, &currency),
+                    amount: currencies.written(line.amount, &currency),
                 })
                 .collect(),
-            amount: accrual.amount.map(|amount| terms::written(amount, &currency)),
+            amount: accrual.amount.map(|amount| currencies.written(amount, &currency)),
             terms: accrual.terms,
         }
     }
@@ -840,7 +854,15 @@ impl DayView {
 /// Builds the answer from the figures of the dates asked for, with the names
 /// of the tasks the pieces were done under and the closed periods the range
 /// reaches into.
-pub fn summarize(user_id: Uuid, range: &Range, figures: Figures, task_names: &HashMap<i32, String>, closed_periods: Vec<ClosedPeriod>) -> Accruals {
+pub fn summarize(
+    user_id: Uuid,
+    range: &Range,
+    figures: Figures,
+    task_names: &HashMap<i32, String>,
+    closed_periods: Vec<ClosedPeriod>,
+    money: &Money,
+) -> Accruals {
+    let currencies = &money.currencies;
     let mut totals: Vec<(String, Sums)> = Vec::new();
     let mut not_accrued = NotAccrued::default();
     for accrual in &figures.days {
@@ -887,7 +909,8 @@ pub fn summarize(user_id: Uuid, range: &Range, figures: Figures, task_names: &Ha
         user_id,
         from: range.from,
         to: range.to,
-        pieces: figures.pieces.iter().map(|priced| PieceView::of(priced, task_names)).collect(),
+        in_base: money.in_base(figures.dated_amounts()),
+        pieces: figures.pieces.iter().map(|priced| PieceView::of(priced, task_names, currencies)).collect(),
         adjustments: figures
             .adjustments
             .iter()
@@ -895,13 +918,13 @@ pub fn summarize(user_id: Uuid, range: &Range, figures: Figures, task_names: &Ha
                 id: entry.id,
                 date: entry.date,
                 kind: entry.kind,
-                amount: terms::written(entry.amount, &entry.currency),
+                amount: currencies.written(entry.amount, &entry.currency),
                 currency: entry.currency.clone(),
                 note: entry.note.clone(),
             })
             .collect(),
-        days: figures.days.into_iter().map(DayView::from_accrual).collect(),
-        totals: totals_of(totals),
+        days: figures.days.into_iter().map(|day| DayView::from_accrual(day, currencies)).collect(),
+        totals: totals_of(totals, currencies),
         not_accrued,
         closed_periods,
     }
@@ -910,7 +933,7 @@ pub fn summarize(user_id: Uuid, range: &Range, figures: Figures, task_names: &Ha
 /// One person's figures over a range, derived from what is stored now -
 /// closed periods or not. What a close freezes, and what every open date is
 /// answered with.
-pub async fn derive(pool: &PgPool, user_id: Uuid, range: &Range) -> Result<Figures, ApiError> {
+pub async fn derive(pool: &PgPool, user_id: Uuid, range: &Range, currencies: &Currencies) -> Result<Figures, ApiError> {
     // Whole weeks from the first of the month: a date's weekly overtime
     // depends on the days before it in its week, a salaried date's rounding on
     // the days before it in its month, and a date must earn the same whichever
@@ -943,6 +966,7 @@ pub async fn derive(pool: &PgPool, user_id: Uuid, range: &Range) -> Result<Figur
             calendar: &calendar,
             norm: &norm,
             versions: &versions,
+            currencies,
         },
         &days,
     )
@@ -953,7 +977,7 @@ pub async fn derive(pool: &PgPool, user_id: Uuid, range: &Range) -> Result<Figur
     // The layers: the entries dated in the range, each priced on its own - no
     // week or month around it changes what an entry earns.
     let entries = piece::entries_in(pool, user_id, range).await?;
-    let pieces = piece::price(&entries, &piece::rates_of(pool, user_id).await?);
+    let pieces = piece::price(&entries, &piece::rates_of(pool, user_id).await?, currencies);
     let adjustments = adjustment::counted(&adjustment::entries_in(pool, user_id, range).await?);
     Ok(Figures { days, pieces, adjustments })
 }
@@ -988,7 +1012,7 @@ fn open_parts(range: &Range, closed: &[(NaiveDate, NaiveDate)]) -> Vec<Range> {
 ///
 /// The dates in closed pay periods come from what was frozen at each close;
 /// the rest are derived now.
-pub async fn accruals_for(pool: &PgPool, user_id: Uuid, range: &Range) -> Result<Accruals, ApiError> {
+pub async fn accruals_for(pool: &PgPool, user_id: Uuid, range: &Range, money: &Money) -> Result<Accruals, ApiError> {
     let closes = period::closes_overlapping(pool, range.from, range.to).await?;
     let ids: Vec<i64> = closes.iter().map(|close| close.id).collect();
     let mut frozen = period::frozen_of(pool, &ids, user_id).await?;
@@ -1001,7 +1025,7 @@ pub async fn accruals_for(pool: &PgPool, user_id: Uuid, range: &Range) -> Result
     }
     let spans: Vec<(NaiveDate, NaiveDate)> = closes.iter().map(|close| (close.starts_on, close.ends_on)).collect();
     for part in open_parts(range, &spans) {
-        figures.append(derive(pool, user_id, &part).await?);
+        figures.append(derive(pool, user_id, &part, &money.currencies).await?);
     }
 
     let groups: Vec<i32> = figures.pieces.iter().filter_map(|priced| priced.task_group).collect();
@@ -1015,7 +1039,7 @@ pub async fn accruals_for(pool: &PgPool, user_id: Uuid, range: &Range) -> Result
             closed_at: close.closed_at,
         })
         .collect();
-    Ok(summarize(user_id, range, figures, &task_names, closed_periods))
+    Ok(summarize(user_id, range, figures, &task_names, closed_periods, money))
 }
 
 /// The person's own accruals.
@@ -1024,7 +1048,8 @@ pub async fn accruals_for(pool: &PgPool, user_id: Uuid, range: &Range) -> Result
 /// consulted, so there is no permission here to get wrong.
 pub async fn mine(State(state): State<AppState>, user: CurrentUser, Query(range): Query<Range>) -> Result<impl IntoResponse, ApiError> {
     validate_range(&range)?;
-    Ok(Json(accruals_for(&state.pool, user.user_id, &range).await?))
+    let money = Money::load(&state.pool, range.to).await?;
+    Ok(Json(accruals_for(&state.pool, user.user_id, &range, &money).await?))
 }
 
 /// Somebody's accruals. The finance privilege's, like their terms
@@ -1038,7 +1063,8 @@ pub async fn of_user(
     user.require_finance()?;
     validate_range(&range)?;
     let email = terms::email_of(&state.pool, target).await?;
-    let accruals = accruals_for(&state.pool, target, &range).await?;
+    let money = Money::load(&state.pool, range.to).await?;
+    let accruals = accruals_for(&state.pool, target, &range, &money).await?;
 
     if target != user.user_id {
         // The range, never the amounts: the log is read by administrators,
@@ -1137,6 +1163,7 @@ mod tests {
                 calendar,
                 norm: &norm,
                 versions,
+                currencies: &Currencies::default(),
             },
             days,
         )
@@ -1793,8 +1820,6 @@ mod tests {
     fn amounts_round_to_the_currency_and_half_a_cent_goes_up() {
         assert_eq!(round(decimal("10.005"), 2), decimal("10.01"));
         assert_eq!(round(decimal("10.004"), 2), decimal("10.00"));
-        assert_eq!(minor_unit("JPY"), 0);
-        assert_eq!(minor_unit("BHD"), 3);
         let versions = [version(1, "2026-01-01", Basis::Hourly, "1000", "JPY", Overtime::default())];
         let accruals = run(&Calendar::empty(), full_time(), &versions, &[work("2026-11-09", Some(1801))]);
         assert_eq!(accruals[0].amount, Some(decimal("500")), "yen have no minor unit");
@@ -1861,7 +1886,7 @@ mod tests {
             pieces: pieces.to_vec(),
             adjustments,
         };
-        let summary = summarize(Uuid::nil(), &range, figures, &HashMap::new(), Vec::new());
+        let summary = summarize(Uuid::nil(), &range, figures, &HashMap::new(), Vec::new(), &Money::default());
         let totals: Vec<(&str, &str, &str, &str, &str)> = summary
             .totals
             .iter()
@@ -1950,7 +1975,7 @@ mod tests {
                 from: date(from),
                 to: date(to),
             };
-            summarize(Uuid::nil(), &range, part, &HashMap::new(), Vec::new())
+            summarize(Uuid::nil(), &range, part, &HashMap::new(), Vec::new(), &Money::default())
                 .totals
                 .first()
                 .map(|total| total.amount.parse().unwrap())

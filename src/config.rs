@@ -2,7 +2,7 @@ use std::net::SocketAddr;
 
 use anyhow::{Context, Result};
 
-use crate::webhooks::Webhooks;
+use crate::{pay::feed::Bank, webhooks::Webhooks};
 
 /// Default bind address when `KASL_SERVER_ADDR` is not set.
 const DEFAULT_ADDR: &str = "0.0.0.0:8080";
@@ -60,6 +60,9 @@ pub struct Config {
     /// environment and never from the database: a hook is a credential
     /// (ADR 0019).
     pub webhooks: Webhooks,
+    /// The bank exchange rates are fetched from (`KASL_RATES`): `ecb` or
+    /// `cbr`. Nobody is asked while it is unset (ADR 0036).
+    pub rates: Option<Bank>,
 }
 
 impl Config {
@@ -86,6 +89,7 @@ impl Config {
             secure_cookies: true,
             demo: false,
             webhooks: Webhooks::default(),
+            rates: None,
         }
     }
 
@@ -103,6 +107,12 @@ impl Config {
         let admin_email = lookup("KASL_ADMIN_EMAIL").unwrap_or_else(|| DEFAULT_ADMIN_EMAIL.to_string());
         let secure_cookies = boolean("KASL_SECURE_COOKIES", &lookup, true)?;
         let demo = boolean("KASL_DEMO", &lookup, false)?;
+        // Set and empty is unset: what a line left blank in `.env` comes to.
+        let rates = lookup("KASL_RATES")
+            .filter(|bank| !bank.trim().is_empty())
+            .map(|bank| bank.parse())
+            .transpose()
+            .context("KASL_RATES")?;
         Ok(Self {
             addr,
             database_url,
@@ -114,6 +124,7 @@ impl Config {
             secure_cookies,
             demo,
             webhooks: Webhooks::default(),
+            rates,
         })
     }
 }

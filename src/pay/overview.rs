@@ -25,6 +25,7 @@ use super::{
     access::{self, Person},
     accrual::{self, NotAccrued, Total},
     period,
+    rates::{InBase, Money},
     terms::{self, Version, VersionView},
 };
 use crate::{
@@ -45,6 +46,9 @@ pub struct Overview {
     pub as_of: NaiveDate,
     /// What the range came to for everybody, one entry per currency.
     pub totals: Vec<Total>,
+    /// The same money read in the base currency; absent without one
+    /// (ADR 0036).
+    pub in_base: Option<InBase>,
     /// Everybody, by name, deactivated people included: a leaver is still
     /// paid for their last month.
     pub people: Vec<PersonPay>,
@@ -61,6 +65,7 @@ pub struct PersonPay {
     /// recorded already.
     pub next_terms: Option<VersionView>,
     pub totals: Vec<Total>,
+    pub in_base: Option<InBase>,
     pub not_accrued: NotAccrued,
 }
 
@@ -81,22 +86,26 @@ pub async fn show(State(state): State<AppState>, user: CurrentUser, Query(range)
     let ids: Vec<Uuid> = everybody.iter().map(|person| person.id).collect();
     let versions = terms::versions_for(&state.pool, &ids).await?;
     let with_money = period::people_with_money(&state.pool, range.from, range.to).await?;
+    // Read once for everybody: two hundred people's accruals are not two
+    // hundred readings of the rates.
+    let money = Money::load(&state.pool, range.to).await?;
 
     let mut people = Vec::with_capacity(everybody.len());
     for person in everybody {
         let versions = versions.get(&person.id).map(Vec::as_slice).unwrap_or_default();
-        let view = |version: &Version| VersionView::of(version, versions, today);
-        let (totals, not_accrued) = if with_money.contains(&person.id) {
-            let accruals = accrual::accruals_for(&state.pool, person.id, &range).await?;
-            (accruals.totals, accruals.not_accrued)
+        let view = |version: &Version| VersionView::of(version, versions, today, &money.currencies);
+        let (totals, in_base, not_accrued) = if with_money.contains(&person.id) {
+            let accruals = accrual::accruals_for(&state.pool, person.id, &range, &money).await?;
+            (accruals.totals, accruals.in_base, accruals.not_accrued)
         } else {
-            (Vec::new(), NotAccrued::default())
+            (Vec::new(), money.in_base([]), NotAccrued::default())
         };
         people.push(PersonPay {
             terms: terms::in_force(versions, today).map(view),
             next_terms: next_after(versions, today).map(view),
             person,
             totals,
+            in_base,
             not_accrued,
         });
     }
@@ -113,7 +122,8 @@ pub async fn show(State(state): State<AppState>, user: CurrentUser, Query(range)
         from: range.from,
         to: range.to,
         as_of: today,
-        totals: accrual::added_up(people.iter().flat_map(|person| &person.totals)),
+        totals: accrual::added_up(people.iter().flat_map(|person| &person.totals), &money.currencies),
+        in_base: money.added_up_in_base(people.iter().filter_map(|person| person.in_base.as_ref())),
         people,
     }))
 }

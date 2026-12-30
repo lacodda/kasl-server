@@ -121,6 +121,20 @@ fn money_routes(person: &str) -> Vec<(&'static str, String, Option<Value>)> {
         ),
         ("GET", "/api/v1/finance/people".to_string(), None),
         ("GET", format!("/api/v1/finance/overview?{range}"), None),
+        ("GET", "/api/v1/finance/currencies".to_string(), None),
+        (
+            "PUT",
+            "/api/v1/finance/currencies/USDT".to_string(),
+            Some(json!({ "name": "Tether", "places": 2 })),
+        ),
+        ("DELETE", "/api/v1/finance/currencies/USDT".to_string(), None),
+        ("PUT", "/api/v1/finance/base-currency".to_string(), Some(json!({ "currency": "USD" }))),
+        ("GET", "/api/v1/finance/rates".to_string(), None),
+        (
+            "POST",
+            "/api/v1/finance/rates".to_string(),
+            Some(json!({ "currency": "EUR", "quote": "USD", "rate": "1.25", "effective_from": "2026-10-01" })),
+        ),
         (
             "POST",
             "/api/v1/finance/pay-terms".to_string(),
@@ -143,6 +157,10 @@ async fn send(server: &TestServer, method: &str, path: &str, cookie: &str, body:
         }
         "PUT" => {
             let (status, _, body) = server.put_with_cookie(path, Some(cookie), body.unwrap_or(Value::Null)).await;
+            (status, body)
+        }
+        "DELETE" => {
+            let (status, _, body) = server.delete_with_cookie(path, Some(cookie)).await;
             (status, body)
         }
         other => unreachable!("no {other} among the money routes"),

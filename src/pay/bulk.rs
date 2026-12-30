@@ -24,15 +24,16 @@ use std::collections::HashMap;
 
 use axum::{Json, extract::State, http::StatusCode, response::IntoResponse};
 use chrono::NaiveDate;
-use iso_currency::Currency;
 use rust_decimal::{Decimal, RoundingStrategy};
 use serde::{Deserialize, Serialize};
 use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
 use super::{
-    adjustment, period,
-    terms::{self, Basis, Checked, RATE_INTEGER_DIGITS, Version, clean_note, in_force, parse_currency, parse_rate},
+    adjustment,
+    currency::{Currencies, Currency},
+    period,
+    terms::{self, Basis, Checked, RATE_INTEGER_DIGITS, Version, clean_note, in_force, parse_rate},
 };
 use crate::{
     app::AppState,
@@ -204,11 +205,11 @@ impl Misfit {
 }
 
 impl ChangeWire {
-    fn check(self) -> Result<Change, ApiError> {
+    fn check(self, currencies: &Currencies) -> Result<Change, ApiError> {
         match self {
             Self::Percent(text) => Ok(Change::Percent(parse_percent(&text)?)),
             Self::Amount(amount) => {
-                let currency = parse_currency(&amount.currency)?;
+                let currency = currencies.parse(&amount.currency)?;
                 // A cut is read as its size and turned around: the size has
                 // the bounds of a rate.
                 let text = amount.add.trim();
@@ -225,7 +226,7 @@ impl ChangeWire {
             Self::Terms(terms) => Ok(Change::Terms(Offer {
                 basis: terms.basis,
                 rate: parse_rate(&terms.rate)?,
-                currency: parse_currency(&terms.currency)?,
+                currency: currencies.parse(&terms.currency)?,
                 overtime: Overtime::parse(&terms.overtime)?,
             })),
         }
@@ -261,16 +262,15 @@ fn parse_percent(text: &str) -> Result<Decimal, ApiError> {
 /// Rounded half up to the currency's minor unit, or to the places the rate
 /// already carries when it has more: a salary stays in whole cents, and an
 /// hourly 10.125 keeps its third place.
-fn raised(rate: Decimal, currency: Currency, percent: Decimal) -> Option<Decimal> {
-    let minor = currency.exponent().map_or(0, u32::from);
-    let places = rate.normalize().scale().max(minor);
+fn raised(rate: Decimal, currency: &Currency, percent: Decimal) -> Option<Decimal> {
+    let places = rate.normalize().scale().max(currency.places());
     let factor = (Decimal::ONE_HUNDRED + percent) / Decimal::ONE_HUNDRED;
     Some(rate.checked_mul(factor)?.round_dp_with_strategy(places, RoundingStrategy::MidpointAwayFromZero))
 }
 
 /// What a change comes to for one person: the version it starts from and the
 /// terms it ends at, or why it does not fit them.
-fn apply(versions: &[Version], date: NaiveDate, change: &Change) -> Result<Offer, Misfit> {
+fn apply(versions: &[Version], date: NaiveDate, change: &Change, currencies: &Currencies) -> Result<Offer, Misfit> {
     if versions.iter().any(|version| version.effective_from == date) {
         return Err(Misfit::AlreadyChanged);
     }
@@ -279,7 +279,7 @@ fn apply(versions: &[Version], date: NaiveDate, change: &Change) -> Result<Offer
         Change::Terms(offer) => offer.clone(),
         Change::Percent(_) | Change::Amount { .. } => {
             let current = current.ok_or(Misfit::NoTerms)?;
-            let currency = parse_currency(&current.currency).map_err(|_| Misfit::RetiredCurrency)?;
+            let currency = currencies.parse(&current.currency).map_err(|_| Misfit::RetiredCurrency)?;
             let rate = match change {
                 Change::Amount { add, currency: named, basis } => {
                     if currency != *named || current.basis != *basis {
@@ -287,7 +287,7 @@ fn apply(versions: &[Version], date: NaiveDate, change: &Change) -> Result<Offer
                     }
                     current.rate.checked_add(*add)
                 }
-                Change::Percent(percent) => raised(current.rate, currency, *percent),
+                Change::Percent(percent) => raised(current.rate, &currency, *percent),
                 Change::Terms(_) => unreachable!("answered above"),
             };
             Offer {
@@ -320,19 +320,19 @@ pub struct OfferView {
 }
 
 impl OfferView {
-    fn of(offer: &Offer) -> Self {
+    fn of(offer: &Offer, currencies: &Currencies) -> Self {
         Self {
             basis: offer.basis,
-            rate: terms::written(offer.rate, offer.currency.code()),
+            rate: currencies.written(offer.rate, offer.currency.code()),
             currency: offer.currency.code().to_string(),
             overtime: offer.overtime.to_wire(),
         }
     }
 
-    fn of_version(version: &Version) -> Self {
+    fn of_version(version: &Version, currencies: &Currencies) -> Self {
         Self {
             basis: version.basis,
-            rate: terms::written(version.rate, &version.currency),
+            rate: currencies.written(version.rate, &version.currency),
             currency: version.currency.clone(),
             overtime: version.overtime.to_wire(),
         }
@@ -377,11 +377,13 @@ pub struct TermsOutcome {
 pub async fn change_terms(State(state): State<AppState>, user: CurrentUser, Json(request): Json<TermsRequest>) -> Result<impl IntoResponse, ApiError> {
     user.require_finance()?;
     let people = named(request.people)?;
-    let change = request.change.check()?;
     let note = clean_note(request.note)?;
     let date = request.effective_from;
 
     let mut tx = state.pool.begin().await?;
+    period::hold(&mut tx).await?;
+    let currencies = Currencies::load_in(&mut tx).await?;
+    let change = request.change.check(&currencies)?;
     period::require_open(&mut tx, &[date], "a version of the terms starting").await?;
     let targets = hold(&mut tx, &people).await?;
     let histories = terms::versions_for(&mut *tx, &people).await?;
@@ -390,13 +392,13 @@ pub async fn change_terms(State(state): State<AppState>, user: CurrentUser, Json
     let mut misfits = Vec::new();
     for target in &targets {
         let versions = histories.get(&target.id).map(Vec::as_slice).unwrap_or_default();
-        let outcome = apply(versions, date, &change);
+        let outcome = apply(versions, date, &change, &currencies);
         let mut row = TermsRow {
             user_id: target.id,
             name: target.display_name.clone(),
             email: target.email.clone(),
-            before: in_force(versions, date).map(OfferView::of_version),
-            after: outcome.as_ref().ok().map(OfferView::of),
+            before: in_force(versions, date).map(|version| OfferView::of_version(version, &currencies)),
+            after: outcome.as_ref().ok().map(|offer| OfferView::of(offer, &currencies)),
             misfit: outcome.as_ref().err().copied(),
             until: versions.iter().map(|version| version.effective_from).filter(|start| *start > date).min(),
             version: None,
@@ -543,6 +545,10 @@ pub async fn record_adjustments(
 ) -> Result<impl IntoResponse, ApiError> {
     user.require_finance()?;
     let people = named(request.people)?;
+
+    let mut tx = state.pool.begin().await?;
+    period::hold(&mut tx).await?;
+    let currencies = Currencies::load_in(&mut tx).await?;
     let entry = adjustment::NewEntry {
         date: request.date,
         kind: request.kind,
@@ -551,9 +557,8 @@ pub async fn record_adjustments(
         note: request.note,
         corrects: None,
     }
-    .check()?;
+    .check(&currencies)?;
 
-    let mut tx = state.pool.begin().await?;
     period::require_open(&mut tx, &[entry.date], "a bonus or a deduction").await?;
     let targets = hold(&mut tx, &people).await?;
     let already: HashMap<Uuid, i64> = sqlx::query_as(
@@ -621,7 +626,7 @@ pub async fn record_adjustments(
         Json(AdjustmentsOutcome {
             date: entry.date,
             kind: entry.kind,
-            amount: terms::written(entry.amount, entry.currency.code()),
+            amount: currencies.written(entry.amount, entry.currency.code()),
             currency: entry.currency.code().to_string(),
             note: entry.note,
             people: rows,
@@ -663,8 +668,11 @@ mod tests {
     }
 
     fn rate_after(rate: &str, currency: &str, percent: &str) -> String {
-        let currency = parse_currency(currency).unwrap();
-        raised(decimal(rate), currency, decimal(percent)).unwrap().to_string()
+        raised(decimal(rate), &Currency::iso(currency), decimal(percent)).unwrap().to_string()
+    }
+
+    fn applied(versions: &[Version], date: NaiveDate, change: &Change) -> Result<Offer, Misfit> {
+        apply(versions, date, change, &Currencies::default())
     }
 
     #[test]
@@ -693,9 +701,9 @@ mod tests {
             version(2, "2026-07-01", Basis::Monthly, "3200", "EUR"),
             version(3, "2027-06-01", Basis::Monthly, "9999", "EUR"),
         ];
-        let offer = apply(&versions, date("2027-01-01"), &Change::Percent(decimal("10"))).unwrap();
+        let offer = applied(&versions, date("2027-01-01"), &Change::Percent(decimal("10"))).unwrap();
         assert_eq!(offer.rate, decimal("3520"), "from July's rate: not January's, and not next June's");
-        assert_eq!((offer.basis, offer.currency), (Basis::Monthly, Currency::EUR));
+        assert_eq!((offer.basis, offer.currency), (Basis::Monthly, Currency::iso("EUR")));
         assert_eq!(offer.overtime.rest_days, Some(Decimal::TWO), "the overtime rules come along");
     }
 
@@ -703,32 +711,32 @@ mod tests {
     fn the_same_raise_cannot_be_made_twice() {
         let mut versions = vec![version(1, "2026-01-01", Basis::Monthly, "3000", "EUR")];
         let raise = Change::Percent(decimal("10"));
-        let offer = apply(&versions, date("2027-01-01"), &raise).unwrap();
+        let offer = applied(&versions, date("2027-01-01"), &raise).unwrap();
         versions.push(version(2, "2027-01-01", Basis::Monthly, &offer.rate.to_string(), "EUR"));
-        assert_eq!(apply(&versions, date("2027-01-01"), &raise), Err(Misfit::AlreadyChanged));
+        assert_eq!(applied(&versions, date("2027-01-01"), &raise), Err(Misfit::AlreadyChanged));
         // And neither can the same terms, which would not even compound.
         let same = Change::Terms(offer);
-        assert_eq!(apply(&versions, date("2027-01-01"), &same), Err(Misfit::AlreadyChanged));
-        assert_eq!(apply(&versions, date("2027-02-01"), &same), Err(Misfit::Unchanged));
+        assert_eq!(applied(&versions, date("2027-01-01"), &same), Err(Misfit::AlreadyChanged));
+        assert_eq!(applied(&versions, date("2027-02-01"), &same), Err(Misfit::Unchanged));
     }
 
     #[test]
     fn an_amount_is_added_only_where_it_means_what_it_says() {
         let hundred = Change::Amount {
             add: decimal("100"),
-            currency: Currency::EUR,
+            currency: Currency::iso("EUR"),
             basis: Basis::Monthly,
         };
         let day = date("2027-01-01");
         let one = |basis, rate, currency| [version(1, "2026-01-01", basis, rate, currency)];
-        assert_eq!(apply(&one(Basis::Monthly, "3000", "EUR"), day, &hundred).unwrap().rate, decimal("3100"));
+        assert_eq!(applied(&one(Basis::Monthly, "3000", "EUR"), day, &hundred).unwrap().rate, decimal("3100"));
         assert_eq!(
-            apply(&one(Basis::Hourly, "30", "EUR"), day, &hundred),
+            applied(&one(Basis::Hourly, "30", "EUR"), day, &hundred),
             Err(Misfit::OtherTerms),
             "not a hundred an hour"
         );
         assert_eq!(
-            apply(&one(Basis::Monthly, "300000", "JPY"), day, &hundred),
+            applied(&one(Basis::Monthly, "300000", "JPY"), day, &hundred),
             Err(Misfit::OtherTerms),
             "nor a hundred yen"
         );
@@ -738,26 +746,26 @@ mod tests {
     fn what_cannot_be_recorded_is_said_per_person() {
         let day = date("2027-01-01");
         let five = Change::Percent(decimal("5"));
-        assert_eq!(apply(&[], day, &five), Err(Misfit::NoTerms), "nothing to raise");
+        assert_eq!(applied(&[], day, &five), Err(Misfit::NoTerms), "nothing to raise");
         let later = [version(1, "2027-06-01", Basis::Monthly, "3000", "EUR")];
-        assert_eq!(apply(&later, day, &five), Err(Misfit::NoTerms), "nor before the first version");
+        assert_eq!(applied(&later, day, &five), Err(Misfit::NoTerms), "nor before the first version");
         let cut = Change::Amount {
             add: decimal("-50"),
-            currency: Currency::EUR,
+            currency: Currency::iso("EUR"),
             basis: Basis::Hourly,
         };
         assert_eq!(
-            apply(&[version(1, "2026-01-01", Basis::Hourly, "40", "EUR")], day, &cut),
+            applied(&[version(1, "2026-01-01", Basis::Hourly, "40", "EUR")], day, &cut),
             Err(Misfit::OutOfRange)
         );
         let tiny = Change::Percent(decimal("0.1"));
         assert_eq!(
-            apply(&[version(1, "2026-01-01", Basis::Hourly, "300", "JPY")], day, &tiny),
+            applied(&[version(1, "2026-01-01", Basis::Hourly, "300", "JPY")], day, &tiny),
             Err(Misfit::Unchanged),
             "a third of a yen rounds away, and a version that raises nothing is not recorded"
         );
         let kuna = [version(1, "2022-01-01", Basis::Monthly, "9000", "HRK")];
-        assert_eq!(apply(&kuna, day, &five), Err(Misfit::RetiredCurrency));
+        assert_eq!(applied(&kuna, day, &five), Err(Misfit::RetiredCurrency));
     }
 
     #[test]
@@ -765,10 +773,10 @@ mod tests {
         let offer = Offer {
             basis: Basis::Hourly,
             rate: decimal("25"),
-            currency: Currency::EUR,
+            currency: Currency::iso("EUR"),
             overtime: Overtime::default(),
         };
-        assert_eq!(apply(&[], date("2027-01-01"), &Change::Terms(offer.clone())), Ok(offer));
+        assert_eq!(applied(&[], date("2027-01-01"), &Change::Terms(offer.clone())), Ok(offer));
     }
 
     #[test]
@@ -779,9 +787,9 @@ mod tests {
         assert!(read(serde_json::json!({ "percent": "5", "amount": { "add": "1", "currency": "EUR", "basis": "daily" } })).is_err());
         assert!(read(serde_json::json!({ "amount": { "add": "100" } })).is_err(), "an amount says of what");
         let cut = read(serde_json::json!({ "amount": { "add": "-2.5", "currency": "eur", "basis": "hourly" } })).unwrap();
-        assert!(matches!(cut.check(), Ok(Change::Amount { add, .. }) if add == decimal("-2.5")));
+        assert!(matches!(cut.check(&Currencies::default()), Ok(Change::Amount { add, .. }) if add == decimal("-2.5")));
         let twice = read(serde_json::json!({ "amount": { "add": "--2.5", "currency": "eur", "basis": "hourly" } })).unwrap();
-        assert!(twice.check().is_err());
+        assert!(twice.check(&Currencies::default()).is_err());
     }
 
     #[test]

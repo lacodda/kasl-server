@@ -23,15 +23,15 @@ use axum::{
     response::IntoResponse,
 };
 use chrono::{DateTime, NaiveDate, Utc};
-use iso_currency::Currency;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use uuid::Uuid;
 
 use super::{
+    currency::{Currencies, Currency},
     period,
-    terms::{self, clean_note, email_of, parse_currency},
+    terms::{self, clean_note, email_of},
 };
 use crate::{
     app::AppState,
@@ -124,14 +124,14 @@ pub fn counted(entries: &[Entry]) -> Vec<Counted> {
 /// the currency cannot pay - a fraction of a yen, a tenth of a cent - rather
 /// than rounding it away. Zero is allowed here; whether it may be written is
 /// the entry's to say.
-pub fn parse_amount(text: &str, currency: Currency) -> Result<Decimal, ApiError> {
+pub fn parse_amount(text: &str, currency: &Currency) -> Result<Decimal, ApiError> {
     let amount = Decimal::from_str_exact(text.trim())
         .map_err(|_| ApiError::bad_request(format!("amount must be a decimal number written as a string, like \"150.00\" - not {text:?}")))?;
     if amount < Decimal::ZERO {
         return Err(ApiError::bad_request("amount cannot be negative: a deduction is a kind, not a sign"));
     }
     let amount = amount.normalize();
-    let minor = currency.exponent().map_or(0, u32::from);
+    let minor = currency.places();
     if amount.scale() > minor {
         return Err(ApiError::bad_request(format!(
             "amount has more than {minor} decimal places, which {} does not have",
@@ -174,9 +174,9 @@ pub struct CheckedEntry {
 }
 
 impl NewEntry {
-    pub fn check(self) -> Result<CheckedEntry, ApiError> {
-        let currency = parse_currency(&self.currency)?;
-        let amount = parse_amount(&self.amount, currency)?;
+    pub fn check(self, currencies: &Currencies) -> Result<CheckedEntry, ApiError> {
+        let currency = currencies.parse(&self.currency)?;
+        let amount = parse_amount(&self.amount, &currency)?;
         if amount == Decimal::ZERO && self.corrects.is_none() {
             return Err(ApiError::bad_request("an amount of nothing only withdraws an entry: name it in corrects"));
         }
@@ -237,7 +237,10 @@ pub async fn entries_in(pool: &PgPool, user_id: Uuid, range: &Range) -> Result<V
 }
 
 /// One entry, whoever it belongs to.
-async fn entry(pool: &PgPool, id: i64) -> Result<Option<Entry>, ApiError> {
+async fn entry<'c, E>(executor: E, id: i64) -> Result<Option<Entry>, ApiError>
+where
+    E: sqlx::PgExecutor<'c>,
+{
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT {ENTRY_COLUMNS}
          FROM adjustments a
@@ -246,7 +249,7 @@ async fn entry(pool: &PgPool, id: i64) -> Result<Option<Entry>, ApiError> {
          WHERE a.id = $1"
     )))
     .bind(id)
-    .fetch_optional(pool)
+    .fetch_optional(executor)
     .await?)
 }
 
@@ -271,12 +274,12 @@ pub struct EntryView {
 }
 
 impl EntryView {
-    fn of(entry: &Entry) -> Self {
+    fn of(entry: &Entry, currencies: &Currencies) -> Self {
         Self {
             id: entry.id,
             date: entry.date,
             kind: entry.kind,
-            amount: terms::written(entry.amount, &entry.currency),
+            amount: currencies.written(entry.amount, &entry.currency),
             currency: entry.currency.clone(),
             note: entry.note.clone(),
             corrects: entry.corrects,
@@ -304,11 +307,12 @@ pub struct Adjustments {
 
 async fn adjustments_of(pool: &PgPool, user_id: Uuid, range: &Range) -> Result<Adjustments, ApiError> {
     let entries = entries_in(pool, user_id, range).await?;
+    let currencies = Currencies::load(pool).await?;
     Ok(Adjustments {
         user_id,
         from: range.from,
         to: range.to,
-        entries: entries.iter().map(EntryView::of).collect(),
+        entries: entries.iter().map(|entry| EntryView::of(entry, &currencies)).collect(),
     })
 }
 
@@ -357,12 +361,16 @@ pub async fn record(
     Json(input): Json<NewEntry>,
 ) -> Result<impl IntoResponse, ApiError> {
     user.require_finance()?;
-    let entry = input.check()?;
     let email = email_of(&state.pool, target).await?;
+
+    let mut tx = state.pool.begin().await?;
+    period::hold(&mut tx).await?;
+    let currencies = Currencies::load_in(&mut tx).await?;
+    let entry = input.check(&currencies)?;
 
     let mut dates = vec![entry.date];
     if let Some(corrected) = entry.corrects {
-        match self::entry(&state.pool, corrected).await? {
+        match self::entry(&mut *tx, corrected).await? {
             Some(previous) if previous.user_id == target => {
                 if let Some(by) = previous.corrected_by {
                     return Err(ApiError::new(
@@ -376,7 +384,6 @@ pub async fn record(
         }
     }
 
-    let mut tx = state.pool.begin().await?;
     period::require_open(&mut tx, &dates, "a bonus or a deduction").await?;
     let id = write(&mut *tx, target, &entry, user.user_id).await.map_err(|error| match &error {
         // Two corrections of one entry at the same moment: the unique index
@@ -410,7 +417,7 @@ pub async fn record(
     let stored = self::entry(&state.pool, id)
         .await?
         .ok_or_else(|| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "an entry just written is not there"))?;
-    Ok((StatusCode::CREATED, Json(EntryView::of(&stored))))
+    Ok((StatusCode::CREATED, Json(EntryView::of(&stored, &currencies))))
 }
 
 #[cfg(test)]
@@ -434,29 +441,39 @@ mod tests {
 
     #[test]
     fn an_amount_is_what_the_currency_can_pay() {
-        assert_eq!(parse_amount("150", Currency::EUR).unwrap(), decimal("150"));
-        assert_eq!(parse_amount(" 12.50 ", Currency::USD).unwrap(), decimal("12.5"));
-        assert!(parse_amount("12.505", Currency::USD).is_err(), "a tenth of a cent would be rounded away");
-        assert!(parse_amount("1500.5", Currency::JPY).is_err(), "yen have no minor unit");
-        assert!(parse_amount("1500", Currency::JPY).is_ok());
-        assert!(parse_amount("-10", Currency::EUR).is_err(), "a deduction is a kind, not a sign");
-        assert!(parse_amount("ten", Currency::EUR).is_err());
-        assert!(parse_amount("100000000000000", Currency::EUR).is_err());
+        assert_eq!(parse_amount("150", &Currency::iso("EUR")).unwrap(), decimal("150"));
+        assert_eq!(parse_amount(" 12.50 ", &Currency::iso("USD")).unwrap(), decimal("12.5"));
+        assert!(
+            parse_amount("12.505", &Currency::iso("USD")).is_err(),
+            "a tenth of a cent would be rounded away"
+        );
+        assert!(parse_amount("1500.5", &Currency::iso("JPY")).is_err(), "yen have no minor unit");
+        assert!(parse_amount("1500", &Currency::iso("JPY")).is_ok());
+        assert!(parse_amount("-10", &Currency::iso("EUR")).is_err(), "a deduction is a kind, not a sign");
+        assert!(parse_amount("ten", &Currency::iso("EUR")).is_err());
+        assert!(parse_amount("100000000000000", &Currency::iso("EUR")).is_err());
     }
 
     #[test]
     fn every_entry_says_why() {
-        assert!(new(Kind::Bonus, "100", "EUR", None, None).check().is_err(), "no note");
-        assert!(new(Kind::Bonus, "100", "EUR", Some("   "), None).check().is_err(), "a blank note");
-        let checked = new(Kind::Bonus, "100", "eur", Some(" Release "), None).check().unwrap();
+        assert!(new(Kind::Bonus, "100", "EUR", None, None).check(&Currencies::default()).is_err(), "no note");
+        assert!(
+            new(Kind::Bonus, "100", "EUR", Some("   "), None).check(&Currencies::default()).is_err(),
+            "a blank note"
+        );
+        let checked = new(Kind::Bonus, "100", "eur", Some(" Release "), None).check(&Currencies::default()).unwrap();
         assert_eq!(checked.note, "Release");
-        assert_eq!(checked.currency, Currency::EUR);
+        assert_eq!(checked.currency, Currency::iso("EUR"));
     }
 
     #[test]
     fn nothing_is_only_a_withdrawal() {
-        assert!(new(Kind::Deduction, "0", "EUR", Some("x"), None).check().is_err());
-        assert!(new(Kind::Deduction, "0", "EUR", Some("not owed after all"), Some(3)).check().is_ok());
+        assert!(new(Kind::Deduction, "0", "EUR", Some("x"), None).check(&Currencies::default()).is_err());
+        assert!(
+            new(Kind::Deduction, "0", "EUR", Some("not owed after all"), Some(3))
+                .check(&Currencies::default())
+                .is_ok()
+        );
     }
 
     fn stored(id: i64, kind: Kind, amount: &str, corrected_by: Option<i64>) -> Entry {

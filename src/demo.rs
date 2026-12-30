@@ -44,6 +44,7 @@ use crate::{
     pay::{
         accrual::first_of_month,
         adjustment,
+        currency::{Currencies, Currency},
         overtime::{LadderWire, OvertimeWire, StepWire},
         period::{self, Kind as PeriodKind},
         piece,
@@ -831,7 +832,7 @@ pub async fn seed(pool: &PgPool, now: DateTime<Utc>) -> Result<Seeded> {
         let mut version = demo.version;
         version.effective_from = seed_monday - Duration::weeks(demo.weeks_ago) + Duration::days(demo.days_later);
         let version = version
-            .check()
+            .check(&Currencies::default())
             .map_err(|error| anyhow::anyhow!("the demo's pay for {}: {error}", demo.person))?;
         terms::write(&mut *tx, person, &version, bookkeeper).await?;
         seeded.pay_terms += 1;
@@ -1059,7 +1060,7 @@ async fn seed_adjustments(pool: &PgPool, member: &impl Fn(&str) -> Uuid, bookkee
         date: books.in_closed,
         kind: adjustment::Kind::Bonus,
         amount: Decimal::from(25),
-        currency: iso_currency::Currency::USD,
+        currency: Currency::iso("USD"),
         note: "Release bonus".to_string(),
         corrects: None,
     };
@@ -1075,7 +1076,7 @@ async fn seed_adjustments(pool: &PgPool, member: &impl Fn(&str) -> Uuid, bookkee
         date: books.in_open,
         kind: adjustment::Kind::Deduction,
         amount: Decimal::from(400),
-        currency: iso_currency::Currency::EUR,
+        currency: Currency::iso("EUR"),
         note: "Advance paid at the start of the period".to_string(),
         corrects: None,
     };
@@ -1105,7 +1106,7 @@ async fn seed_piecework(pool: &PgPool, person: Uuid, bookkeeper: Uuid, rated_fro
         unit: PIECE_UNIT.to_string(),
         effective_from: rated_from,
         rate: Decimal::from(PIECE_RATE_EUR),
-        currency: iso_currency::Currency::EUR,
+        currency: Currency::iso("EUR"),
         note: Some("Agreed at hire".to_string()),
     };
     piece::write_rate(&mut *tx, person, &rate, bookkeeper).await?;
@@ -1405,11 +1406,14 @@ pub async fn reseed(pool: &PgPool, now: DateTime<Utc>) -> Result<Seeded> {
     sqlx::query("DELETE FROM departments").execute(&mut *tx).await?;
     sqlx::query("DELETE FROM calendar_days").execute(&mut *tx).await?;
     sqlx::query("DELETE FROM tags").execute(&mut *tx).await?;
+    sqlx::query("DELETE FROM currencies").execute(&mut *tx).await?;
+    // The entered ones: a bank's name nobody, and are true of any team.
+    sqlx::query("DELETE FROM exchange_rates WHERE source = 'entered'").execute(&mut *tx).await?;
     sqlx::query("DELETE FROM audit_log").execute(&mut *tx).await?;
     // The mark comes off last inside the transaction, because `seed` refuses a
     // database that still carries it. Either both happen or neither does: a
     // process that dies here leaves a demo that is still a demo.
-    sqlx::query("UPDATE settings SET demo = false, pay_period = NULL, pay_periods_from = NULL WHERE singleton")
+    sqlx::query("UPDATE settings SET demo = false, pay_period = NULL, pay_periods_from = NULL, base_currency = NULL WHERE singleton")
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;

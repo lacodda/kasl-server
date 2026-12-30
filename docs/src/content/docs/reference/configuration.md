@@ -17,6 +17,7 @@ Everything comes from the environment:
 | `KASL_MAX_BATCH_DAYS` | Days one `/days/batch` request may carry | `31` |
 | `KASL_MAX_BODY_BYTES` | Largest request body accepted | `4194304` |
 | `KASL_WEBHOOK_<NAME>` | One destination for events - a Slack, Mattermost or Telegram chat, or a signed JSON receiver. One variable each; `<NAME>` becomes its label. See [Sending alerts to a chat](/kasl-server/guides/sending-alerts-to-a-chat/) | none |
+| `KASL_RATES` | The bank [exchange rates](/kasl-server/reference/currencies-and-rates/#rates-from-a-bank) are fetched from: `ecb` or `cbr`. Unset, the server asks nobody | none |
 | `KASL_PUBLIC_URL` | The address people open the web UI at. When set, a chat message links to the person it is about | none |
 | `RUST_LOG` | Log filter (tracing syntax) | `kasl_server=info,tower_http=info` |
 

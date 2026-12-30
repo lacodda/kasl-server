@@ -519,6 +519,7 @@ impl TestServer {
             "adjustments" => "SELECT count(*) FROM adjustments",
             "pay_period_closes" => "SELECT count(*) FROM pay_period_closes",
             "pay_period_figures" => "SELECT count(*) FROM pay_period_figures",
+            "exchange_rates" => "SELECT count(*) FROM exchange_rates",
             other => panic!("no counter for `{other}`"),
         };
         sqlx::query_scalar(sql).fetch_one(&self.pool).await.expect("failed to count rows")

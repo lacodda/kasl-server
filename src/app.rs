@@ -30,6 +30,8 @@ pub struct AppState {
     /// What this process has counted, for `/metrics` (ADR 0026). The same one
     /// the background tasks report their runs to.
     pub recorder: Arc<metrics::Recorder>,
+    /// The bank whose exchange rates are fetched, when the operator named one.
+    pub bank: Option<pay::feed::Bank>,
 }
 
 /// Builds the router with the operator's limits applied, counting into
@@ -191,6 +193,12 @@ pub fn router_with(pool: PgPool, config: &Config, recorder: Arc<metrics::Recorde
         // them or none (ADR 0034).
         .route("/finance/overview", get(pay::overview::show))
         .route("/finance/pay-terms", post(pay::bulk::change_terms))
+        // The currencies money is written in, the one it is added up in, and
+        // what each is worth (ADR 0036).
+        .route("/finance/currencies", get(pay::currency::list))
+        .route("/finance/currencies/{code}", put(pay::currency::put).delete(pay::currency::remove))
+        .route("/finance/base-currency", put(pay::currency::put_base))
+        .route("/finance/rates", get(pay::rates::show).post(pay::rates::record))
         .route("/finance/adjustments", post(pay::bulk::record_adjustments))
         // How a person is paid: a history of versions, appended to and never
         // rewritten. The finance privilege's - a department's manager sees the
@@ -285,6 +293,7 @@ pub fn router_with(pool: PgPool, config: &Config, recorder: Arc<metrics::Recorde
             secure_cookies: config.secure_cookies,
             webhooks: Arc::new(config.webhooks.clone()),
             recorder: recorder.clone(),
+            bank: config.rates,
         })
         // Inside the routing, so the route that answered is known by its
         // pattern; every request is counted, the refused and the unmatched

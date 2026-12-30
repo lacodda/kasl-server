@@ -70,15 +70,19 @@ pub enum Task {
     AlertSweep,
     /// The pass that sends what the webhook queue holds (ADR 0019).
     WebhookDispatch,
+    /// The pass that fetches a bank's exchange rates (ADR 0036). Runs only
+    /// where the operator named a bank.
+    RateFetch,
 }
 
 impl Task {
-    pub const ALL: [Task; 2] = [Task::AlertSweep, Task::WebhookDispatch];
+    pub const ALL: [Task; 3] = [Task::AlertSweep, Task::WebhookDispatch, Task::RateFetch];
 
     pub fn name(self) -> &'static str {
         match self {
             Task::AlertSweep => "alert_sweep",
             Task::WebhookDispatch => "webhook_dispatch",
+            Task::RateFetch => "rate_fetch",
         }
     }
 }

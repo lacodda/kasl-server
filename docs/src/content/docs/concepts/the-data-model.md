@@ -31,6 +31,8 @@ kasl's own model, so a reader who knows the agent recognizes it:
 | `adjustments` | Bonuses and deductions by an administrator's hand: a date, a kind, a positive amount, a currency and a required reason; a correction names the entry it replaces, and nothing is rewritten ([ADR 0032](https://github.com/lacodda/kasl-server/blob/main/docs/adr/0032-bonuses-deductions-and-closing-a-pay-period.md)) |
 | `pay_period_closes` | Each pay period closed: its dates, who closed it and when - and, once, who reopened it and why. The schedule that cuts the dates is two settings |
 | `pay_period_figures` | What each person's money in a closed period was made of, frozen at the close - every date with its lines, every piece, every bonus and deduction, each amount an exact decimal string. Never changed; the money of a closed period is read from here |
+| `currencies` | The currencies ISO 4217 does not list, added here: code, name, and how many places each is counted in ([ADR 0036](https://github.com/lacodda/kasl-server/blob/main/docs/adr/0036-currencies-and-exchange-rates.md)) |
+| `exchange_rates` | What one currency is worth in another from a date on, entered by somebody or published by a bank, appended and never rewritten. Amounts are converted on every read and never stored converted |
 
 Two differences from the agent's database are deliberate: instants are stored
 with a time zone (the agent stores bare wall-clock text, which does not survive

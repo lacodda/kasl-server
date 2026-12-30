@@ -24,13 +24,15 @@ use axum::{
     response::IntoResponse,
 };
 use chrono::{DateTime, NaiveDate, Utc};
-use iso_currency::Currency;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
-use super::overtime::{Overtime, OvertimeWire};
+use super::{
+    currency::{Currencies, Currency},
+    overtime::{Overtime, OvertimeWire},
+};
 use crate::{
     app::AppState,
     audit,
@@ -108,23 +110,6 @@ pub fn in_force(versions: &[Version], date: NaiveDate) -> Option<&Version> {
     history::in_force(versions, date)
 }
 
-/// A rate as the API writes it: exact, as a string, with the currency's minor
-/// unit shown and nothing beyond what the rate carries - `25.50` dollars,
-/// `3000` yen, `10.125` dollars an hour.
-///
-/// A string because a JSON number is a float in every browser that reads it,
-/// and money is not.
-pub fn written(rate: Decimal, currency: &str) -> String {
-    // A code the list no longer knows is written exactly as stored, without
-    // padding - the one reading of it that cannot be wrong.
-    let minor = Currency::from_code(currency).and_then(Currency::exponent).map_or(0, u32::from);
-    let mut rate = rate.normalize();
-    if rate.scale() < minor {
-        rate.rescale(minor);
-    }
-    rate.to_string()
-}
-
 /// Reads a rate written as a decimal string, refusing what the column would
 /// change or cannot hold.
 pub fn parse_rate(text: &str) -> Result<Decimal, ApiError> {
@@ -143,23 +128,6 @@ pub fn parse_rate(text: &str) -> Result<Decimal, ApiError> {
         return Err(ApiError::bad_request("rate is too large"));
     }
     Ok(rate)
-}
-
-/// Reads an ISO 4217 code, refusing one nobody is paid in.
-pub fn parse_currency(text: &str) -> Result<Currency, ApiError> {
-    let code = text.trim().to_ascii_uppercase();
-    let currency = Currency::from_code(&code).ok_or_else(|| ApiError::bad_request(format!("{text:?} is not an ISO 4217 currency code")))?;
-    // A retired code is almost always an old habit - kuna after the euro - and
-    // would split one person's history across two units for no reason.
-    if let Some(successor) = currency.is_superseded() {
-        return Err(ApiError::bad_request(format!("{code} has been replaced by {}", successor.latest().code())));
-    }
-    // Gold, test codes, "no currency": the codes with no minor unit are the
-    // ones that are not money anybody earns.
-    if currency.is_special() || currency.exponent().is_none() {
-        return Err(ApiError::bad_request(format!("{code} is not a currency anybody is paid in")));
-    }
-    Ok(currency)
 }
 
 /// A note as stored: trimmed, and absent rather than blank. Shared by every
@@ -193,7 +161,7 @@ pub struct VersionView {
     pub id: i64,
     pub effective_from: NaiveDate,
     pub basis: Basis,
-    /// A decimal string: see [`written`].
+    /// A decimal string: see [`Currencies::written`].
     pub rate: String,
     pub currency: String,
     pub note: Option<String>,
@@ -206,12 +174,12 @@ pub struct VersionView {
 
 impl VersionView {
     /// `version` among the person's `versions`, as it stands on `today`.
-    pub fn of(version: &Version, versions: &[Version], today: NaiveDate) -> Self {
+    pub fn of(version: &Version, versions: &[Version], today: NaiveDate, currencies: &Currencies) -> Self {
         Self {
             id: version.id,
             effective_from: version.effective_from,
             basis: version.basis,
-            rate: written(version.rate, &version.currency),
+            rate: currencies.written(version.rate, &version.currency),
             currency: version.currency.clone(),
             note: version.note.clone(),
             overtime: version.overtime.to_wire(),
@@ -268,12 +236,12 @@ pub struct Checked {
 impl NewVersion {
     /// Everything a version says, checked before anything is written: a
     /// refusal leaves no row behind.
-    pub fn check(self) -> Result<Checked, ApiError> {
+    pub fn check(self, currencies: &Currencies) -> Result<Checked, ApiError> {
         Ok(Checked {
             effective_from: self.effective_from,
             basis: self.basis,
             rate: parse_rate(&self.rate)?,
-            currency: parse_currency(&self.currency)?,
+            currency: currencies.parse(&self.currency)?,
             note: clean_note(self.note)?,
             overtime: Overtime::parse(&self.overtime)?,
         })
@@ -383,10 +351,11 @@ where
 pub async fn history(pool: &PgPool, user_id: Uuid) -> Result<History, ApiError> {
     let versions = versions_of(pool, user_id).await?;
     let today = Norm::today(pool).await?;
+    let currencies = Currencies::load(pool).await?;
     Ok(History {
         user_id,
         as_of: today,
-        versions: versions.iter().map(|version| VersionView::of(version, &versions, today)).collect(),
+        versions: versions.iter().map(|version| VersionView::of(version, &versions, today, &currencies)).collect(),
     })
 }
 
@@ -445,12 +414,13 @@ pub async fn record(
     Json(input): Json<NewVersion>,
 ) -> Result<impl IntoResponse, ApiError> {
     user.require_finance()?;
-    let version = input.check()?;
     let email = email_of(&state.pool, target).await?;
 
+    let mut tx = state.pool.begin().await?;
+    super::period::hold(&mut tx).await?;
+    let version = input.check(&Currencies::load_in(&mut tx).await?)?;
     // A version starting in a closed pay period would reach into money
     // already frozen (ADR 0032).
-    let mut tx = state.pool.begin().await?;
     super::period::require_open(&mut tx, &[version.effective_from], "a version of the terms starting").await?;
     let id = write(&mut *tx, target, &version, user.user_id).await?;
     tell(&mut tx, target, id, version.effective_from, &user).await?;
@@ -607,29 +577,6 @@ mod tests {
         assert!(parse_rate("10.1234").is_ok(), "four are kept");
         assert!(parse_rate("99999999999999.9999").is_ok(), "the largest the column holds");
         assert!(parse_rate("100000000000000").is_err(), "one more digit does not fit");
-    }
-
-    #[test]
-    fn a_currency_is_a_current_iso_code() {
-        assert_eq!(parse_currency("usd").unwrap().code(), "USD", "case does not matter");
-        assert_eq!(parse_currency(" EUR ").unwrap().code(), "EUR");
-        assert_eq!(parse_currency("PYG").unwrap().code(), "PYG");
-        assert!(parse_currency("ABC").is_err(), "not a code");
-        assert!(parse_currency("USDT").is_err(), "not ISO 4217");
-        assert!(parse_currency("XAU").is_err(), "gold is not a wage");
-        assert!(parse_currency("XXX").is_err(), "nor is no currency");
-        let error = parse_currency("HRK").unwrap_err().to_string();
-        assert!(error.contains("EUR"), "a retired code names its successor: {error}");
-    }
-
-    #[test]
-    fn a_rate_is_written_with_its_minor_unit_and_no_more() {
-        // As the column returns them: four places, whatever was sent.
-        assert_eq!(written(Decimal::new(255_000, 4), "USD"), "25.50");
-        assert_eq!(written(Decimal::new(30_000_000, 4), "JPY"), "3000");
-        assert_eq!(written(Decimal::new(101_250, 4), "USD"), "10.125");
-        assert_eq!(written(Decimal::new(5_000, 4), "BHD"), "0.500", "three places where the currency has three");
-        assert_eq!(written(Decimal::new(255_000, 4), "ZZZ"), "25.5", "an unknown code is written exactly");
     }
 
     #[test]

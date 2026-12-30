@@ -338,6 +338,11 @@ async fn serve(pool: sqlx::PgPool, config: config::Config) -> Result<()> {
     // Always started, even with no destinations: a delivery queued before a
     // variable was removed still has to be given up on in writing.
     kasl_server::webhooks::run_dispatcher(pool.clone(), webhooks, recorder.clone());
+    // The one thing asked of somebody outside, and only where the operator
+    // named who (ADR 0036).
+    if let Some(bank) = config.rates {
+        kasl_server::pay::feed::run(pool.clone(), bank, recorder.clone());
+    }
 
     // Before the listener, so a stop asked for the moment the port opens is
     // already heard rather than met with the default action.

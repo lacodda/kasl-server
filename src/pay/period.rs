@@ -46,6 +46,8 @@ use uuid::Uuid;
 
 use super::{
     accrual::{self, Figures, NotAccrued, Total, first_of_month, last_of_month, monday_of},
+    currency::Currencies,
+    rates::{InBase, Money},
     terms::{Recorder, clean_note},
 };
 use crate::{
@@ -273,7 +275,7 @@ where
 /// inside the transaction that writes, so a close cannot freeze a period
 /// between this check and the write.
 pub async fn require_open(tx: &mut Transaction<'_, Postgres>, dates: &[NaiveDate], what: &str) -> Result<(), ApiError> {
-    sqlx::query("SELECT pg_advisory_xact_lock_shared($1)").bind(LOCK).execute(&mut **tx).await?;
+    hold(tx).await?;
     let Some(through) = closed_through(&mut **tx).await? else { return Ok(()) };
     if let Some(date) = dates.iter().copied().filter(|date| *date <= through).min() {
         return Err(ApiError::new(
@@ -287,8 +289,16 @@ pub async fn require_open(tx: &mut Transaction<'_, Postgres>, dates: &[NaiveDate
     Ok(())
 }
 
+/// Holds the periods, and the currencies money is written in, as they are
+/// until the transaction ends: shared with every other writer of money, and
+/// not with a close.
+pub(super) async fn hold(tx: &mut Transaction<'_, Postgres>) -> Result<(), ApiError> {
+    sqlx::query("SELECT pg_advisory_xact_lock_shared($1)").bind(LOCK).execute(&mut **tx).await?;
+    Ok(())
+}
+
 /// Holds the periods alone until the transaction ends.
-async fn lock_alone(tx: &mut Transaction<'_, Postgres>) -> Result<(), ApiError> {
+pub(super) async fn lock_alone(tx: &mut Transaction<'_, Postgres>) -> Result<(), ApiError> {
     sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(LOCK).execute(&mut **tx).await?;
     Ok(())
 }
@@ -654,9 +664,10 @@ pub async fn close_next(pool: &PgPool, closed_by: Uuid, expected: Span, today: N
     // not held - an agent's day is taken whenever it comes - and whatever
     // lands after a person's figures are read shows as a change since the
     // close.
+    let currencies = Currencies::load(pool).await?;
     let mut people = 0;
     for person in people_in(pool, next).await? {
-        let figures = accrual::derive(pool, person, &next.range()).await?;
+        let figures = accrual::derive(pool, person, &next.range(), &currencies).await?;
         if figures.is_empty() {
             continue;
         }
@@ -784,6 +795,8 @@ pub async fn show(State(state): State<AppState>, user: CurrentUser, Path(id): Pa
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Summary {
     pub totals: Vec<Total>,
+    /// The same money read in the base currency; absent without one.
+    pub in_base: Option<InBase>,
     pub not_accrued: NotAccrued,
 }
 
@@ -832,12 +845,15 @@ pub struct CloseView {
 pub struct PeriodTotals {
     pub frozen: Vec<Total>,
     pub now: Vec<Total>,
+    /// What was frozen, read in the base currency; absent without one.
+    pub frozen_in_base: Option<InBase>,
 }
 
-fn summary_of(user_id: Uuid, span: Span, figures: Figures) -> Summary {
-    let accruals = accrual::summarize(user_id, &span.range(), figures, &HashMap::new(), Vec::new());
+fn summary_of(user_id: Uuid, span: Span, figures: Figures, money: &Money) -> Summary {
+    let accruals = accrual::summarize(user_id, &span.range(), figures, &HashMap::new(), Vec::new(), money);
     Summary {
         totals: accruals.totals,
+        in_base: accruals.in_base,
         not_accrued: accruals.not_accrued,
     }
 }
@@ -847,6 +863,7 @@ async fn detail(pool: &PgPool, id: i64) -> Result<CloseView, ApiError> {
         .await?
         .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, format!("no close {id}")))?;
     let span = close.span();
+    let money = Money::load(pool, span.ends_on).await?;
 
     let rows: Vec<(Uuid, serde_json::Value)> = sqlx::query_as("SELECT user_id, figures FROM pay_period_figures WHERE close_id = $1")
         .bind(id)
@@ -869,13 +886,13 @@ async fn detail(pool: &PgPool, id: i64) -> Result<CloseView, ApiError> {
         .await?;
     let mut people = Vec::with_capacity(names.len());
     for (user_id, name, email) in names {
-        let was = summary_of(user_id, span, frozen.remove(&user_id).unwrap_or_default());
-        let now = summary_of(user_id, span, accrual::derive(pool, user_id, &span.range()).await?);
+        let was = summary_of(user_id, span, frozen.remove(&user_id).unwrap_or_default(), &money);
+        let now = summary_of(user_id, span, accrual::derive(pool, user_id, &span.range(), &money.currencies).await?, &money);
         people.push(Person {
             user_id,
             name,
             email,
-            changed: was != now,
+            changed: (&was.totals, &was.not_accrued) != (&now.totals, &now.not_accrued),
             frozen: was,
             now,
         });
@@ -903,8 +920,9 @@ async fn detail(pool: &PgPool, id: i64) -> Result<CloseView, ApiError> {
             _ => None,
         },
         totals: PeriodTotals {
-            frozen: accrual::added_up(people.iter().flat_map(|person| &person.frozen.totals)),
-            now: accrual::added_up(people.iter().flat_map(|person| &person.now.totals)),
+            frozen: accrual::added_up(people.iter().flat_map(|person| &person.frozen.totals), &money.currencies),
+            now: accrual::added_up(people.iter().flat_map(|person| &person.now.totals), &money.currencies),
+            frozen_in_base: money.added_up_in_base(people.iter().filter_map(|person| person.frozen.in_base.as_ref())),
         },
         people,
     })
