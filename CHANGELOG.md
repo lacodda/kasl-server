@@ -2,6 +2,24 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.38.0] - 2026-12-30
+
+### CI
+- Run every database test even after one fails
+
+### Dependencies
+- Take the week's updates
+
+### Features
+- Tell a person when their pay terms change
+- Add a base currency, exchange rates and own currencies
+- Read your own pay by the month, and with a token
+
+### Testing
+- Read the accruals with the installation's currencies
+- Read the audit log's details by their name
+- Expect ordinary time and overtime in every total
+
 ## [0.37.0] - 2026-12-11
 
 ### Bug Fixes
