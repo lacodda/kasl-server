@@ -863,8 +863,9 @@ async fn the_demo_accrues_every_basis_and_every_rule() {
         from: today - Duration::weeks(8),
         to: today,
     };
+    let money = kasl_server::pay::rates::Money::load(&server.pool, today).await.unwrap();
     for person in people {
-        let accruals = kasl_server::pay::accrual::accruals_for(&server.pool, person, &range).await.unwrap();
+        let accruals = kasl_server::pay::accrual::accruals_for(&server.pool, person, &range, &money).await.unwrap();
         let value = serde_json::to_value(&accruals).unwrap();
         for day in value["days"].as_array().unwrap() {
             statuses.insert(day["status"].as_str().unwrap().to_string());
