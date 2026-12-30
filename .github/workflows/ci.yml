@@ -93,7 +93,9 @@ jobs:
       - name: Test against PostgreSQL
         run: |
           set -o pipefail
-          cargo test -- --nocapture 2>&1 | tee output.txt
+          # Every target even after one has failed: a run is too slow to find
+          # out about the failures one at a time.
+          cargo test --no-fail-fast -- --nocapture 2>&1 | tee output.txt
           if grep -q 'skipped: DATABASE_URL is not set' output.txt; then
             echo "::error::the database tests skipped themselves; DATABASE_URL did not reach them"
             exit 1
