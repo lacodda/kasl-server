@@ -7,7 +7,7 @@
 mod support;
 
 use axum::http::StatusCode;
-use chrono::{Datelike, Duration, Utc};
+use kasl_server::time::{Date, Days, Moment};
 use kasl_server::{
     backup,
     demo::{self, Status},
@@ -22,14 +22,14 @@ async fn demo_server() -> Option<(TestServer, demo::Seeded)> {
         eprintln!("skipped: DATABASE_URL is not set");
         return None;
     };
-    let seeded = demo::seed(&db.pool, Utc::now()).await.expect("seeding an empty database should succeed");
+    let seeded = demo::seed(&db.pool, Moment::now()).await.expect("seeding an empty database should succeed");
     Some((TestServer::wrap(db), seeded))
 }
 
 /// The last seven days ending today: what the dashboard opens on.
 fn this_week() -> String {
-    let today = Utc::now().date_naive();
-    format!("from={}&to={today}", today - Duration::days(6))
+    let today = Moment::now().date();
+    format!("from={}&to={today}", today - Days(6))
 }
 
 async fn signed_in(server: &TestServer, email: &str) -> String {
@@ -55,7 +55,7 @@ async fn an_empty_database_becomes_the_demo_team() {
     let Some(db) = TestDb::create().await else { return };
     assert_eq!(demo::status(&db.pool).await.unwrap(), Status::Empty);
 
-    let seeded = demo::seed(&db.pool, Utc::now()).await.unwrap();
+    let seeded = demo::seed(&db.pool, Moment::now()).await.unwrap();
     assert_eq!(seeded.departments, 3);
     assert_eq!(seeded.people, 13);
     // Eight weeks of weekdays for nine reporting people, minus the silent
@@ -127,7 +127,7 @@ async fn a_populated_database_is_refused_and_left_alone() {
     let Some(server) = TestServer::start().await else { return };
     assert_eq!(demo::status(&server.pool).await.unwrap(), Status::Populated { accounts: 1 });
 
-    let error = demo::seed(&server.pool, Utc::now()).await.unwrap_err().to_string();
+    let error = demo::seed(&server.pool, Moment::now()).await.unwrap_err().to_string();
     assert!(error.contains("already holds 1 accounts"), "the refusal should say what is in the way: {error}");
 
     // Nothing was written - not a department, not the demo mark.
@@ -142,7 +142,7 @@ async fn a_populated_database_is_refused_and_left_alone() {
 async fn a_demo_is_not_seeded_twice() {
     let Some((server, _)) = demo_server().await else { return };
 
-    let error = demo::seed(&server.pool, Utc::now()).await.unwrap_err().to_string();
+    let error = demo::seed(&server.pool, Moment::now()).await.unwrap_err().to_string();
     assert!(error.contains("already holds the demo team"), "{error}");
     assert_eq!(server.count("users").await, 13, "the second attempt must not add anybody");
 }
@@ -252,8 +252,8 @@ async fn every_state_the_dashboard_can_show_is_on_screen() {
     let silent = find("Jonas Petit");
     assert_eq!(silent["days_recorded"], 0, "{silent}");
     assert_eq!(silent["agents"], 1, "{silent}");
-    let last_seen: chrono::DateTime<Utc> = silent["last_seen_at"].as_str().expect("was seen once").parse().unwrap();
-    assert!(Utc::now() - last_seen > Duration::days(6), "{silent}");
+    let last_seen: Moment = silent["last_seen_at"].as_str().expect("was seen once").parse().unwrap();
+    assert!(Moment::now() - Days(6) > last_seen, "{silent}");
 
     // Has an agent, never sent anything.
     let never = find("Hana Kowalski");
@@ -384,7 +384,7 @@ async fn a_demo_made_by_another_version_is_generated_again() {
     // generator's team, without whatever the new version was released to
     // show. The remedy is the stand being born again, not a third patch.
     let Some((server, _)) = demo_server().await else { return };
-    let now = Utc::now();
+    let now = Moment::now();
     assert_eq!(
         demo::regeneration_due(&server.pool, now).await.unwrap(),
         None,
@@ -426,7 +426,7 @@ async fn a_demo_from_before_the_version_was_recorded_is_generated_again() {
     let Some((server, _)) = demo_server().await else { return };
     server.execute("UPDATE settings SET demo_seeded_by = NULL").await;
     assert_eq!(
-        demo::regeneration_due(&server.pool, Utc::now()).await.unwrap(),
+        demo::regeneration_due(&server.pool, Moment::now()).await.unwrap(),
         Some(demo::Regenerate::OtherVersion { seeded_by: None })
     );
 }
@@ -440,14 +440,14 @@ async fn the_showcased_employee_finds_a_note_on_a_day_to_come() {
     assert_eq!(seeded.notes, 3);
     let cookie = signed_in(&server, &showcased(UserRole::Employee)).await;
 
-    let today = Utc::now().date_naive();
-    let monday = today - Duration::days(i64::from(today.weekday().num_days_from_monday()));
-    let (from, to) = (monday + Duration::days(7), monday + Duration::days(13));
+    let today = Moment::now().date();
+    let monday = today.monday();
+    let (from, to) = (monday + Days(7), monday + Days(13));
     let (status, week) = server.get_with_cookie(&format!("/api/v1/me/days?from={from}&to={to}"), Some(&cookie)).await;
     assert_eq!(status, StatusCode::OK, "{week}");
     let notes = week["notes"].as_array().expect("the week answers its notes");
     assert_eq!(notes.len(), 1, "{week}");
-    assert_eq!(notes[0]["date"], (monday + Duration::days(11)).to_string(), "on next week's Friday");
+    assert_eq!(notes[0]["date"], (monday + Days(11)).to_string(), "on next week's Friday");
     assert_eq!(notes[0]["author"], "Priya Raman");
     assert!(week["days"].as_array().unwrap().is_empty(), "a day to come has no workday: {week}");
 
@@ -534,8 +534,8 @@ async fn the_employee_sees_their_own_week_in_detail() {
         assert!(!day["pauses"].as_array().unwrap().is_empty(), "every day has its lunch: {day}");
         assert!(!day["tasks"].as_array().unwrap().is_empty(), "every day logs a task: {day}");
         // Weekdays only: a weekend row would say the team works seven days.
-        let date: chrono::NaiveDate = day["date"].as_str().unwrap().parse().unwrap();
-        assert!(!matches!(date.weekday(), chrono::Weekday::Sat | chrono::Weekday::Sun), "{day}");
+        let date: Date = day["date"].as_str().unwrap().parse().unwrap();
+        assert!(!date.is_weekend(), "{day}");
     }
 
     // The manager's screen answers 403, as it does for any employee.
@@ -568,7 +568,7 @@ async fn a_real_agent_can_report_into_the_demo() {
     // days show up next to the invented ones.
     let Some((server, _)) = demo_server().await else { return };
 
-    let today = Utc::now().date_naive();
+    let today = Moment::now().date();
     let (status, body) = server
         .post_day(
             "demo-tomas",
@@ -589,14 +589,14 @@ async fn two_demos_started_on_the_same_day_show_the_same_numbers() {
     // A screenshot from one demo must be reproducible on another.
     let Some(one) = TestDb::create().await else { return };
     let Some(two) = TestDb::create().await else { return };
-    let now = Utc::now();
+    let now = Moment::now();
     demo::seed(&one.pool, now).await.unwrap();
     demo::seed(&two.pool, now).await.unwrap();
 
     async fn totals(server: &TestServer, cookie: String) -> Vec<(String, i64, i64)> {
         // The whole eight weeks, inside the range a request may ask for.
-        let today = Utc::now().date_naive();
-        let range = format!("from={}&to={today}", today - Duration::days(70));
+        let today = Moment::now().date();
+        let range = format!("from={}&to={today}", today - Days(70));
         let (status, team) = server.get_with_cookie(&format!("/api/v1/team/days?{range}"), Some(&cookie)).await;
         assert_eq!(status, StatusCode::OK, "{team}");
         team["members"]
@@ -682,7 +682,7 @@ async fn a_backup_from_before_the_demo_existed_still_restores() {
 async fn every_alert_rule_fires_on_the_demo_and_nothing_else_does() {
     let Some((server, _)) = demo_server().await else { return };
 
-    let swept = kasl_server::alerts::sweep(&server.pool, Utc::now(), &kasl_server::webhooks::Webhooks::default())
+    let swept = kasl_server::alerts::sweep(&server.pool, Moment::now(), &kasl_server::webhooks::Webhooks::default())
         .await
         .expect("the sweep should run");
     assert!(swept.raised > 0, "the demo exists to show these; a demo with no alerts shows none of them");
@@ -721,7 +721,7 @@ async fn every_alert_rule_fires_on_the_demo_and_nothing_else_does() {
 async fn a_demo_whose_history_stopped_is_generated_again() {
     let Some((server, _)) = demo_server().await else { return };
 
-    let now = Utc::now();
+    let now = Moment::now();
     assert!(
         !demo::history_is_stale(&server.pool, now).await.unwrap(),
         "a demo seeded a moment ago is current",
@@ -729,25 +729,25 @@ async fn a_demo_whose_history_stopped_is_generated_again() {
     // Nor is it stale over a weekend: the fictional team works weekdays, so on
     // a Sunday its newest day is rightly Friday's. A threshold of one day
     // would regenerate the whole stand every Sunday morning.
-    assert!(!demo::history_is_stale(&server.pool, now + Duration::days(2)).await.unwrap());
+    assert!(!demo::history_is_stale(&server.pool, now + Days(2)).await.unwrap());
 
     // A fortnight on, every row of the dashboard reads "no days recorded for
     // 16 days". That is a truthful description of the data and a false one of
     // the product, which is what this exists to prevent.
-    assert!(demo::history_is_stale(&server.pool, now + Duration::days(16)).await.unwrap());
+    assert!(demo::history_is_stale(&server.pool, now + Days(16)).await.unwrap());
 
     let before: Vec<String> = sqlx::query_scalar("SELECT email FROM users ORDER BY email")
         .fetch_all(&server.pool)
         .await
         .unwrap();
-    let newest_before: chrono::NaiveDate = sqlx::query_scalar("SELECT max(date) FROM workdays").fetch_one(&server.pool).await.unwrap();
+    let newest_before: Date = sqlx::query_scalar("SELECT max(date) FROM workdays").fetch_one(&server.pool).await.unwrap();
 
     // Regenerated for a "today" a fortnight from now.
-    let later = now + Duration::days(16);
+    let later = now + Days(16);
     let seeded = demo::reseed(&server.pool, later).await.expect("a demo should regenerate");
     assert_eq!(seeded.people, 13);
 
-    let newest_after: chrono::NaiveDate = sqlx::query_scalar("SELECT max(date) FROM workdays").fetch_one(&server.pool).await.unwrap();
+    let newest_after: Date = sqlx::query_scalar("SELECT max(date) FROM workdays").fetch_one(&server.pool).await.unwrap();
     assert!(newest_after > newest_before, "the history has to reach the new today");
     assert!(
         !demo::history_is_stale(&server.pool, later).await.unwrap(),
@@ -780,7 +780,7 @@ async fn a_real_installation_is_never_regenerated() {
     // The guard that matters: `KASL_DEMO` left in a file after a trial must
     // not be able to delete a real team. `seed` already refuses a populated
     // database; this is the same refusal on the path that deletes first.
-    let error = demo::reseed(&server.pool, Utc::now()).await.unwrap_err().to_string();
+    let error = demo::reseed(&server.pool, Moment::now()).await.unwrap_err().to_string();
     assert!(error.contains("not one"), "{error}");
 
     // And the account it holds is still there.
@@ -797,16 +797,16 @@ async fn the_demo_timesheet_shows_leave_and_every_mark_on_any_day_of_the_week() 
     // works on Saturdays passes a test written on one (0.27.1).
     for back in 0..7 {
         let Some(db) = TestDb::create().await else { return };
-        let now = Utc::now() - Duration::days(back);
+        let now = Moment::now() - Days(back);
         demo::seed(&db.pool, now).await.expect("seeding should succeed");
         let server = TestServer::wrap(db);
         let manager = signed_in(&server, &showcased(UserRole::Manager)).await;
 
         // The reported days and the leave reach three weeks back, which can
         // be last month.
-        let today = now.date_naive();
-        let window = today - Duration::days(21);
-        let mut months = vec![window.format("%Y-%m").to_string(), today.format("%Y-%m").to_string()];
+        let today = now.date();
+        let window = today - Days(21);
+        let mut months = vec![window.format("%Y-%m"), today.format("%Y-%m")];
         months.dedup();
 
         let mut cells: Vec<(String, serde_json::Value)> = Vec::new();
@@ -823,7 +823,7 @@ async fn the_demo_timesheet_shows_leave_and_every_mark_on_any_day_of_the_week() 
 
         // Within the fortnight the reporters file; older days were never
         // reported by anybody.
-        let reported_since = (today - Duration::days(14)).to_string();
+        let reported_since = (today - Days(14)).to_string();
         let count = |name: &str, test: &dyn Fn(&serde_json::Value) -> bool| {
             cells
                 .iter()
@@ -832,7 +832,7 @@ async fn the_demo_timesheet_shows_leave_and_every_mark_on_any_day_of_the_week() 
         };
         let worked_and = |filed: &'static str| move |cell: &serde_json::Value| cell["state"] == "worked" && cell["filed"] == filed;
 
-        let on = format!("seeded on {today} ({})", today.weekday());
+        let on = format!("seeded on {today} ({})", today.format("%a"));
         assert_eq!(
             cells.iter().filter(|(who, cell)| who == "Aiko Tanaka" && cell["kind"] == "vacation").count(),
             3,
@@ -859,8 +859,8 @@ async fn the_demo_accrues_every_basis_and_every_rule() {
     // The employee a visitor signs in as reads their own money: eight weeks
     // of it, a raise in the middle, and overtime past the norm.
     let employee = signed_in(&server, &showcased(UserRole::Employee)).await;
-    let today = Utc::now().date_naive();
-    let range = format!("from={}&to={today}", today - Duration::weeks(8));
+    let today = Moment::now().date();
+    let range = format!("from={}&to={today}", today - Days::weeks(8));
     let (status, mine) = server.get_with_cookie(&format!("/api/v1/me/accruals?{range}"), Some(&employee)).await;
     assert_eq!(status, StatusCode::OK, "{mine}");
     let days = mine["days"].as_array().expect("the accruals list days");
@@ -879,7 +879,7 @@ async fn the_demo_accrues_every_basis_and_every_rule() {
     let mut pieces = 0;
     let people: Vec<uuid::Uuid> = sqlx::query_scalar("SELECT id FROM users ORDER BY email").fetch_all(&server.pool).await.unwrap();
     let range = kasl_server::me::Range {
-        from: today - Duration::weeks(8),
+        from: today - Days::weeks(8),
         to: today,
     };
     let money = kasl_server::pay::rates::Money::load(&server.pool, today).await.unwrap();
@@ -923,10 +923,7 @@ async fn the_demo_accrues_every_basis_and_every_rule() {
     // base one leaves nothing out.
     let books = signed_in(&server, BOOKKEEPER).await;
     let (status, overview) = server
-        .get_with_cookie(
-            &format!("/api/v1/finance/overview?from={}&to={today}", today - Duration::weeks(4)),
-            Some(&books),
-        )
+        .get_with_cookie(&format!("/api/v1/finance/overview?from={}&to={today}", today - Days::weeks(4)), Some(&books))
         .await;
     assert_eq!(status, StatusCode::OK, "{overview}");
     assert_eq!(overview["in_base"]["currency"], "EUR", "{overview}");
@@ -948,14 +945,14 @@ async fn the_demo_closes_its_periods_but_the_last_and_pays_by_hand() {
     let Some((server, seeded)) = demo_server().await else { return };
     assert_eq!(seeded.adjustments, 3, "a bonus typed wrong and corrected, and a deduction: {seeded:?}");
     assert!(seeded.closed_periods >= 2, "closed halves of a month to look at: {seeded:?}");
-    let today = Utc::now().date_naive();
+    let today = Moment::now().date();
 
     // The ribbon: closed periods, one ended and left to close, the current -
     // read by the bookkeeper, who keeps the pay; the administrator beside her
     // runs the installation and reads none of it (ADR 0033).
     let books = signed_in(&server, BOOKKEEPER).await;
     let admin = signed_in(&server, &showcased(UserRole::Admin)).await;
-    let range = format!("from={}&to={today}", today - Duration::weeks(9));
+    let range = format!("from={}&to={today}", today - Days::weeks(9));
     let (status, _) = server.get_with_cookie(&format!("/api/v1/pay-periods?{range}"), Some(&admin)).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "the demo's administrator does not hold the pay");
     let (status, ribbon) = server.get_with_cookie(&format!("/api/v1/pay-periods?{range}"), Some(&books)).await;
@@ -978,7 +975,7 @@ async fn the_demo_closes_its_periods_but_the_last_and_pays_by_hand() {
 
     // The visitor's bonus is in a closed period, frozen, its typo corrected.
     let employee = signed_in(&server, &showcased(UserRole::Employee)).await;
-    let range = format!("from={}&to={today}", today - Duration::weeks(8));
+    let range = format!("from={}&to={today}", today - Days::weeks(8));
     let (status, mine) = server.get_with_cookie(&format!("/api/v1/me/accruals?{range}"), Some(&employee)).await;
     assert_eq!(status, StatusCode::OK, "{mine}");
     assert_eq!(mine["adjustments"].as_array().unwrap().len(), 1, "the typo does not count: {mine}");

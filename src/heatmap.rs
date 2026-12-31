@@ -22,12 +22,12 @@
 //! `workday_figures`, so the shape and the record of one month cannot
 //! disagree about anybody.
 
+use crate::time::Date;
 use axum::{
     Json,
     extract::{Query, State},
     response::IntoResponse,
 };
-use chrono::NaiveDate;
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -44,7 +44,7 @@ use crate::{
 #[derive(Debug, Serialize, PartialEq, Eq)]
 pub struct Cell {
     /// The employee's own local date, as their agent recorded it (ADR 0003).
-    pub date: NaiveDate,
+    pub date: Date,
     /// Seconds worked: the day's span less what was paused in it. `null` for a
     /// day still open - it has no total yet, and reporting the hours so far
     /// would draw a full day as a short one.
@@ -80,8 +80,8 @@ pub struct Heatmap {
     pub month: String,
     /// Its first and last dates, so the screen draws the right number of
     /// columns without repeating the calendar arithmetic.
-    pub from: NaiveDate,
-    pub to: NaiveDate,
+    pub from: Date,
+    pub to: Date,
     pub rows: Vec<Row>,
     /// The busiest single day anywhere in the answer. The shared ceiling a
     /// screen needs if it wants one scale across the whole grid rather than a
@@ -150,7 +150,7 @@ mod tests {
         timesheet::{CellState, Counts},
     };
 
-    fn date(text: &str) -> NaiveDate {
+    fn date(text: &str) -> Date {
         text.parse().expect("a test date")
     }
 

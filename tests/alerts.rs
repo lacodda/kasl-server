@@ -15,13 +15,13 @@
 mod support;
 
 use axum::http::StatusCode;
-use chrono::{DateTime, Duration, NaiveDate, Utc};
+use kasl_server::time::{Date, Days, Moment, SignedDuration};
 use serde_json::{Value, json};
 use support::TestServer;
 use uuid::Uuid;
 
 /// A finished day running `hours` from nine in the morning.
-fn day(date: NaiveDate, hours: i64) -> Value {
+fn day(date: Date, hours: i64) -> Value {
     json!({
         "date": date.to_string(),
         "started_at": format!("{date}T09:00:00+00:00"),
@@ -32,17 +32,16 @@ fn day(date: NaiveDate, hours: i64) -> Value {
 }
 
 /// A weekday close enough to now to be inside the sweep's window.
-fn a_recent_weekday() -> NaiveDate {
-    let mut date = Utc::now().date_naive() - Duration::days(1);
+fn a_recent_weekday() -> Date {
+    let mut date = Moment::now().date() - Days(1);
     while calendar_weekend(date) {
-        date -= Duration::days(1);
+        date -= Days(1);
     }
     date
 }
 
-fn calendar_weekend(date: NaiveDate) -> bool {
-    use chrono::Datelike;
-    matches!(date.weekday(), chrono::Weekday::Sat | chrono::Weekday::Sun)
+fn calendar_weekend(date: Date) -> bool {
+    date.is_weekend()
 }
 
 /// The id of a seeded account.
@@ -56,7 +55,7 @@ async fn user_id(server: &TestServer, email: &str) -> Uuid {
 
 /// Moves an agent's last contact back, which is the only way to make somebody
 /// silent inside a test: provisioning stamps it as now.
-async fn last_seen(server: &TestServer, email: &str, at: DateTime<Utc>) {
+async fn last_seen(server: &TestServer, email: &str, at: Moment) {
     sqlx::query("UPDATE agents SET last_seen_at = $2 WHERE user_id = (SELECT id FROM users WHERE lower(email) = lower($1))")
         .bind(email)
         .bind(at)
@@ -73,7 +72,7 @@ async fn open_rules(server: &TestServer) -> Vec<String> {
         .expect("the alerts should be readable")
 }
 
-async fn sweep(server: &TestServer, now: DateTime<Utc>) -> kasl_server::alerts::Swept {
+async fn sweep(server: &TestServer, now: Moment) -> kasl_server::alerts::Swept {
     kasl_server::alerts::sweep(&server.pool, now, &kasl_server::webhooks::Webhooks::default())
         .await
         .expect("the sweep should run")
@@ -83,8 +82,8 @@ async fn sweep(server: &TestServer, now: DateTime<Utc>) -> kasl_server::alerts::
 async fn a_silent_agent_becomes_one_alert_and_stays_one() {
     let Some(server) = TestServer::start().await else { return };
 
-    let now = Utc::now();
-    last_seen(&server, "employee@example.test", now - Duration::hours(30)).await;
+    let now = Moment::now();
+    last_seen(&server, "employee@example.test", now - SignedDuration::from_hours(30)).await;
 
     let first = sweep(&server, now).await;
     assert_eq!(first.raised, 1, "thirty hours of silence is past the twelve-hour default");
@@ -96,7 +95,7 @@ async fn a_silent_agent_becomes_one_alert_and_stays_one() {
     // same fact about the same person listed dozens of times, which is how a
     // feed becomes something nobody reads.
     for _ in 0..4 {
-        let again = sweep(&server, now + Duration::minutes(5)).await;
+        let again = sweep(&server, now + SignedDuration::from_mins(5)).await;
         assert_eq!(again.raised, 0, "the condition has not changed, so nothing new happened");
         assert_eq!(again.unchanged, 1);
     }
@@ -112,8 +111,8 @@ async fn a_silent_agent_becomes_one_alert_and_stays_one() {
 async fn an_alert_that_stops_being_true_closes_itself() {
     let Some(server) = TestServer::start().await else { return };
 
-    let now = Utc::now();
-    last_seen(&server, "employee@example.test", now - Duration::hours(30)).await;
+    let now = Moment::now();
+    last_seen(&server, "employee@example.test", now - SignedDuration::from_hours(30)).await;
     sweep(&server, now).await;
     assert_eq!(open_rules(&server).await, vec!["no_agent_data"]);
 
@@ -121,7 +120,7 @@ async fn an_alert_that_stops_being_true_closes_itself() {
     // sweep reconciles is that most alerts end this way, and a feed that
     // needed a human to close each one would fill up with history.
     last_seen(&server, "employee@example.test", now).await;
-    let swept = sweep(&server, now + Duration::minutes(5)).await;
+    let swept = sweep(&server, now + SignedDuration::from_mins(5)).await;
 
     assert_eq!(swept.resolved, 1);
     assert!(open_rules(&server).await.is_empty(), "the condition is gone, so the alert is");
@@ -129,7 +128,7 @@ async fn an_alert_that_stops_being_true_closes_itself() {
     // Resolved, not deleted, and with the moment it ended. "How much of what
     // the server shouted about was real" is the one question worth asking of
     // this table, and a row that vanishes cannot answer it.
-    let (state, resolved_at): (String, Option<DateTime<Utc>>) = sqlx::query_as("SELECT state::text, resolved_at FROM alerts")
+    let (state, resolved_at): (String, Option<Moment>) = sqlx::query_as("SELECT state::text, resolved_at FROM alerts")
         .fetch_one(&server.pool)
         .await
         .unwrap();
@@ -143,9 +142,9 @@ async fn an_alert_that_stops_being_true_closes_itself() {
 async fn an_acknowledged_alert_is_not_raised_again_while_it_holds() {
     let Some(server) = TestServer::start().await else { return };
 
-    let now = Utc::now();
+    let now = Moment::now();
     server.add_admin("boss@example.test", "supersecret").await;
-    last_seen(&server, "employee@example.test", now - Duration::hours(30)).await;
+    last_seen(&server, "employee@example.test", now - SignedDuration::from_hours(30)).await;
     sweep(&server, now).await;
 
     let (_, cookie, _) = server.login("boss@example.test", "supersecret").await;
@@ -162,7 +161,7 @@ async fn an_acknowledged_alert_is_not_raised_again_while_it_holds() {
     // that is exactly the case. A server that re-raised it on the next sweep
     // would make the button meaningless, which is the behaviour that teaches
     // people to ignore alerts altogether.
-    let swept = sweep(&server, now + Duration::minutes(5)).await;
+    let swept = sweep(&server, now + SignedDuration::from_mins(5)).await;
     assert_eq!(swept.raised, 0, "a person answered this; the server does not argue");
     assert!(open_rules(&server).await.is_empty());
 
@@ -183,9 +182,9 @@ async fn an_acknowledged_alert_is_not_raised_again_while_it_holds() {
 async fn an_acknowledgement_lasts_exactly_as_long_as_its_condition() {
     let Some(server) = TestServer::start().await else { return };
 
-    let now = Utc::now();
+    let now = Moment::now();
     server.add_admin("boss@example.test", "supersecret").await;
-    last_seen(&server, "employee@example.test", now - Duration::hours(30)).await;
+    last_seen(&server, "employee@example.test", now - SignedDuration::from_hours(30)).await;
     sweep(&server, now).await;
 
     let (_, cookie, _) = server.login("boss@example.test", "supersecret").await;
@@ -202,10 +201,10 @@ async fn an_acknowledgement_lasts_exactly_as_long_as_its_condition() {
     // one click permanently muted a rule for one employee, which nothing on
     // any screen would ever say.
     last_seen(&server, "employee@example.test", now).await;
-    sweep(&server, now + Duration::minutes(5)).await;
+    sweep(&server, now + SignedDuration::from_mins(5)).await;
 
-    let later = now + Duration::days(10);
-    last_seen(&server, "employee@example.test", later - Duration::hours(30)).await;
+    let later = now + Days(10);
+    last_seen(&server, "employee@example.test", later - SignedDuration::from_hours(30)).await;
     let swept = sweep(&server, later).await;
 
     assert_eq!(swept.raised, 1, "a new silence is a new alert, dismissal or not");
@@ -226,19 +225,19 @@ async fn an_acknowledgement_lasts_exactly_as_long_as_its_condition() {
 async fn the_same_condition_returning_later_is_a_new_alert() {
     let Some(server) = TestServer::start().await else { return };
 
-    let now = Utc::now();
-    last_seen(&server, "employee@example.test", now - Duration::hours(30)).await;
+    let now = Moment::now();
+    last_seen(&server, "employee@example.test", now - SignedDuration::from_hours(30)).await;
     sweep(&server, now).await;
 
     last_seen(&server, "employee@example.test", now).await;
-    sweep(&server, now + Duration::minutes(5)).await;
+    sweep(&server, now + SignedDuration::from_mins(5)).await;
     assert!(open_rules(&server).await.is_empty());
 
     // Quiet again a week later. This is a genuinely new event, and the
     // partial unique index is on the open rows alone precisely so that the
     // resolved March one does not block the July one.
-    let later = now + Duration::days(7);
-    last_seen(&server, "employee@example.test", later - Duration::hours(30)).await;
+    let later = now + Days(7);
+    last_seen(&server, "employee@example.test", later - SignedDuration::from_hours(30)).await;
     let swept = sweep(&server, later).await;
 
     assert_eq!(swept.raised, 1);
@@ -252,7 +251,7 @@ async fn the_same_condition_returning_later_is_a_new_alert() {
 async fn overwork_is_raised_from_real_days_and_carries_the_norm() {
     let Some(server) = TestServer::start().await else { return };
 
-    let now = Utc::now();
+    let now = Moment::now();
     let date = a_recent_weekday();
     // Thirteen hours against the default eight-hour norm: past the 1.5 factor.
     let (status, _) = server.post_day(&server.token, day(date, 13)).await;
@@ -265,7 +264,7 @@ async fn overwork_is_raised_from_real_days_and_carries_the_norm() {
     assert_eq!(swept.raised, 1);
     assert_eq!(open_rules(&server).await, vec!["overwork"]);
 
-    let (observed, against, subject): (i64, Option<i64>, Option<NaiveDate>) =
+    let (observed, against, subject): (i64, Option<i64>, Option<Date>) =
         sqlx::query_as("SELECT observed_seconds, against_seconds, subject_date FROM alerts WHERE rule = 'overwork'")
             .fetch_one(&server.pool)
             .await
@@ -290,7 +289,7 @@ async fn a_coarse_day_with_breaks_is_not_overwork() {
     let (status, _, body) = server.put_with_cookie("/api/v1/privacy", admin.as_deref(), json!({ "level": "coarse" })).await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
-    let now = Utc::now();
+    let now = Moment::now();
     let date = a_recent_weekday();
     let mut long_with_breaks = day(date, 13);
     long_with_breaks["pauses"] = json!([{
@@ -314,8 +313,8 @@ async fn a_coarse_day_with_breaks_is_not_overwork() {
 async fn an_alerts_figures_do_not_drift_after_it_fires() {
     let Some(server) = TestServer::start().await else { return };
 
-    let now = Utc::now();
-    last_seen(&server, "employee@example.test", now - Duration::hours(13)).await;
+    let now = Moment::now();
+    last_seen(&server, "employee@example.test", now - SignedDuration::from_hours(13)).await;
     sweep(&server, now).await;
 
     let first: i64 = sqlx::query_scalar("SELECT observed_seconds FROM alerts WHERE state = 'open'")
@@ -330,7 +329,7 @@ async fn an_alerts_figures_do_not_drift_after_it_fires() {
     // Monday, 13 h" is the statement that was true at the moment somebody was
     // told - which is the whole point of storing an observation rather than
     // recomputing one.
-    sweep(&server, now + Duration::days(14)).await;
+    sweep(&server, now + Days(14)).await;
     let later: i64 = sqlx::query_scalar("SELECT observed_seconds FROM alerts WHERE state = 'open'")
         .fetch_one(&server.pool)
         .await
@@ -344,7 +343,7 @@ async fn an_alerts_figures_do_not_drift_after_it_fires() {
 async fn a_pulse_counts_as_the_agent_speaking() {
     let Some(server) = TestServer::start().await else { return };
 
-    let now = Utc::now();
+    let now = Moment::now();
     // The token has not been used in a day and a half - but the machine has
     // been pulsing all along. This is the ordinary state of an agent whose
     // employee is on holiday: it says `idle` every minute and uploads nothing.
@@ -353,12 +352,12 @@ async fn a_pulse_counts_as_the_agent_speaking() {
     // against the demo flagged nine of twelve people as silent, six of them
     // having pulsed seconds earlier. The two stamps answer different questions
     // (ADR 0014) and a rule about silence has to read both.
-    last_seen(&server, "employee@example.test", now - Duration::hours(36)).await;
+    last_seen(&server, "employee@example.test", now - SignedDuration::from_hours(36)).await;
     sqlx::query(
         "UPDATE agents SET heartbeat_state = 'idle', heartbeat_at = $1, heartbeat_received_at = $1
          WHERE user_id = (SELECT id FROM users WHERE lower(email) = 'employee@example.test')",
     )
-    .bind(now - Duration::minutes(2))
+    .bind(now - SignedDuration::from_mins(2))
     .execute(&server.pool)
     .await
     .expect("the pulse fixture should apply");
@@ -369,7 +368,7 @@ async fn a_pulse_counts_as_the_agent_speaking() {
 
     // And when the pulse goes stale too, the silence is real.
     sqlx::query("UPDATE agents SET heartbeat_received_at = $1 WHERE heartbeat_received_at IS NOT NULL")
-        .bind(now - Duration::hours(20))
+        .bind(now - SignedDuration::from_hours(20))
         .execute(&server.pool)
         .await
         .unwrap();
@@ -398,7 +397,7 @@ async fn somebody_with_no_agent_raises_nothing() {
         .await
         .expect("the fixture account should insert");
 
-    let now = Utc::now();
+    let now = Moment::now();
     last_seen(&server, "employee@example.test", now).await;
 
     let swept = sweep(&server, now).await;
@@ -412,11 +411,11 @@ async fn somebody_with_no_agent_raises_nothing() {
 async fn the_feed_shows_only_people_the_reader_may_see() {
     let Some(server) = TestServer::start().await else { return };
 
-    let now = Utc::now();
+    let now = Moment::now();
     server.add_admin("root@example.test", "supersecret").await;
     server.add_agent("other@example.test", "other-token").await;
-    last_seen(&server, "employee@example.test", now - Duration::hours(30)).await;
-    last_seen(&server, "other@example.test", now - Duration::hours(30)).await;
+    last_seen(&server, "employee@example.test", now - SignedDuration::from_hours(30)).await;
+    last_seen(&server, "other@example.test", now - SignedDuration::from_hours(30)).await;
     sweep(&server, now).await;
     assert_eq!(open_rules(&server).await.len(), 2, "both are silent");
 
@@ -451,9 +450,9 @@ async fn the_feed_shows_only_people_the_reader_may_see() {
 async fn answering_someone_elses_alert_is_a_404_not_a_403() {
     let Some(server) = TestServer::start().await else { return };
 
-    let now = Utc::now();
+    let now = Moment::now();
     server.add_agent("stranger@example.test", "stranger-token").await;
-    last_seen(&server, "stranger@example.test", now - Duration::hours(30)).await;
+    last_seen(&server, "stranger@example.test", now - SignedDuration::from_hours(30)).await;
     last_seen(&server, "employee@example.test", now).await;
     sweep(&server, now).await;
 
@@ -509,12 +508,12 @@ async fn an_employee_cannot_read_the_feed() {
 async fn the_thresholds_are_the_administrators_and_they_move_the_line() {
     let Some(server) = TestServer::start().await else { return };
 
-    let now = Utc::now();
+    let now = Moment::now();
     server.add_admin("root@example.test", "supersecret").await;
     let (_, cookie, _) = server.login("root@example.test", "supersecret").await;
 
     // Five hours of silence, under the twelve-hour default.
-    last_seen(&server, "employee@example.test", now - Duration::hours(5)).await;
+    last_seen(&server, "employee@example.test", now - SignedDuration::from_hours(5)).await;
     assert_eq!(sweep(&server, now).await.raised, 0);
 
     let (status, _, body) = server
@@ -611,7 +610,7 @@ async fn a_threshold_outside_its_range_is_refused_with_a_sentence() {
 async fn a_day_left_open_overnight_is_an_alert() {
     let Some(server) = TestServer::start().await else { return };
 
-    let now = Utc::now();
+    let now = Moment::now();
     let date = a_recent_weekday();
     // An open day: kasl still running, no `ended_at`.
     let (status, _) = server
@@ -619,7 +618,7 @@ async fn a_day_left_open_overnight_is_an_alert() {
             &server.token,
             json!({
                 "date": date.to_string(),
-                "started_at": (now - Duration::hours(20)).to_rfc3339(),
+                "started_at": (now - SignedDuration::from_hours(20)).rfc3339(),
                 "pauses": [],
                 "tasks": []
             }),

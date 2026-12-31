@@ -13,7 +13,6 @@
 //! program reads, and the days CSV already is one. A grid is what a person
 //! checks a month against, prints, and signs.
 
-use chrono::Datelike;
 use rust_decimal::{Decimal, prelude::ToPrimitive};
 use rust_xlsxwriter::{Color, DocProperties, Format, FormatAlign, FormatPattern, Workbook, Worksheet, XlsxError};
 
@@ -58,7 +57,7 @@ pub fn write(timesheet: &Timesheet) -> Result<Vec<u8>, ApiError> {
 }
 
 fn build(timesheet: &Timesheet) -> Result<Vec<u8>, XlsxError> {
-    let month = timesheet.from.format("%B %Y").to_string();
+    let month = timesheet.from.format("%B %Y");
     let mut workbook = Workbook::new();
     workbook.set_properties(&DocProperties::new().set_title(format!("Timesheet, {month}")));
 
@@ -98,7 +97,7 @@ fn frame(sheet: &mut Worksheet, timesheet: &Timesheet, title: &str, totals: &Tot
     for (col, column) in date_columns(&timesheet.dates) {
         let rest = shaded(&centred, column);
         sheet.write_number_with_format(HEAD, col, f64::from(column.date.day()), &shaded(&day_number, column))?;
-        sheet.write_string_with_format(WEEKDAYS, col, column.date.format("%a").to_string(), &rest)?;
+        sheet.write_string_with_format(WEEKDAYS, col, column.date.format("%a"), &rest)?;
         if column.hours.is_zero() {
             sheet.write_blank(PLAN, col, &rest)?;
         } else {
@@ -333,7 +332,7 @@ fn reports_sheet(timesheet: &Timesheet, month: &str) -> Result<Worksheet, XlsxEr
 
 #[cfg(test)]
 mod tests {
-    use chrono::NaiveDate;
+    use crate::time::Date;
 
     use super::*;
     use crate::{
@@ -341,7 +340,7 @@ mod tests {
         timesheet::{Cell, Counts},
     };
 
-    fn date(text: &str) -> NaiveDate {
+    fn date(text: &str) -> Date {
         text.parse().expect("a test date")
     }
 

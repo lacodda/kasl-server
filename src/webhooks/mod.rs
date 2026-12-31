@@ -30,13 +30,13 @@ mod dispatch;
 mod render;
 mod sign;
 
+use crate::time::{Date, Moment};
 use axum::{
     Json,
     extract::{Path, State},
     http::StatusCode,
     response::IntoResponse,
 };
-use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, PgPool};
@@ -136,7 +136,7 @@ pub struct Event {
     /// to one. What a receiver deduplicates on.
     pub id: Uuid,
     pub event: EventKind,
-    pub occurred_at: DateTime<Utc>,
+    pub occurred_at: Moment,
     /// The server that said it, so a receiver fed by several can tell them
     /// apart and a message can name the version that sent it.
     pub server_version: String,
@@ -174,23 +174,23 @@ pub struct AlertPayload {
     pub rule: AlertRule,
     pub observed_seconds: i64,
     pub against_seconds: Option<i64>,
-    pub subject_date: Option<NaiveDate>,
-    pub fired_at: DateTime<Utc>,
+    pub subject_date: Option<Date>,
+    pub fired_at: Moment,
 }
 
 /// A day as it arrived finished.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DayPayload {
-    pub date: NaiveDate,
+    pub date: Date,
     pub kind: WorkdayKind,
-    pub started_at: DateTime<Utc>,
-    pub ended_at: DateTime<Utc>,
+    pub started_at: Moment,
+    pub ended_at: Moment,
     /// The span minus the pauses, in seconds.
     pub worked_seconds: i64,
 }
 
 impl Event {
-    fn new(event: EventKind, id: Uuid, now: DateTime<Utc>) -> Self {
+    fn new(event: EventKind, id: Uuid, now: Moment) -> Self {
         Self {
             version: PAYLOAD_VERSION,
             id,
@@ -206,7 +206,7 @@ impl Event {
     }
 
     /// A step in an alert's life.
-    pub fn alert(event: EventKind, alert: AlertPayload, person: Person, by: Option<String>, webhooks: &Webhooks, now: DateTime<Utc>) -> Self {
+    pub fn alert(event: EventKind, alert: AlertPayload, person: Person, by: Option<String>, webhooks: &Webhooks, now: Moment) -> Self {
         Self {
             // One id per alert per step: the sweep that raises it and a
             // second sweep racing it produce the same event, which the unique
@@ -225,10 +225,10 @@ impl Event {
     }
 
     /// A day that has just arrived finished.
-    pub fn day_closed(workday_id: Uuid, day: DayPayload, person: Person, webhooks: &Webhooks, now: DateTime<Utc>) -> Self {
+    pub fn day_closed(workday_id: Uuid, day: DayPayload, person: Person, webhooks: &Webhooks, now: Moment) -> Self {
         // Keyed on the day and its end, so the same close re-sent is the same
         // event, and a day reopened and closed again later is a new one.
-        let id = derived_id(EventKind::DayClosed, &[workday_id.as_bytes(), day.ended_at.to_rfc3339().as_bytes()]);
+        let id = derived_id(EventKind::DayClosed, &[workday_id.as_bytes(), day.ended_at.rfc3339().as_bytes()]);
         Self {
             link: webhooks.link(&format!("/team/{}", person.id)),
             person: Some(person),
@@ -238,7 +238,7 @@ impl Event {
     }
 
     /// What an administrator sends to see a channel work.
-    pub fn test(webhooks: &Webhooks, now: DateTime<Utc>) -> Self {
+    pub fn test(webhooks: &Webhooks, now: Moment) -> Self {
         Self {
             link: webhooks.link("/"),
             ..Self::new(EventKind::Test, Uuid::new_v4(), now)
@@ -337,9 +337,9 @@ pub struct DestinationView {
     pub pending: i64,
     pub delivered: i64,
     pub abandoned: i64,
-    pub last_delivered_at: Option<DateTime<Utc>>,
+    pub last_delivered_at: Option<Moment>,
     pub last_error: Option<String>,
-    pub last_error_at: Option<DateTime<Utc>>,
+    pub last_error_at: Option<Moment>,
 }
 
 /// One delivery, newest first on the screen.
@@ -350,11 +350,11 @@ pub struct DeliveryView {
     pub destination: String,
     pub event: EventKind,
     pub person: Option<String>,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Moment,
     pub attempts: i32,
-    pub next_attempt_at: DateTime<Utc>,
-    pub delivered_at: Option<DateTime<Utc>>,
-    pub abandoned_at: Option<DateTime<Utc>>,
+    pub next_attempt_at: Moment,
+    pub delivered_at: Option<Moment>,
+    pub abandoned_at: Option<Moment>,
     pub last_status: Option<i32>,
     pub last_error: Option<String>,
 }
@@ -377,9 +377,9 @@ pub struct Queue {
     pub pending: i64,
     pub delivered: i64,
     pub abandoned: i64,
-    pub last_delivered_at: Option<DateTime<Utc>>,
+    pub last_delivered_at: Option<Moment>,
     /// When the oldest delivery still pending was queued.
-    pub oldest_pending_at: Option<DateTime<Utc>>,
+    pub oldest_pending_at: Option<Moment>,
 }
 
 /// Every configured destination's queue, in the configuration's order - one
@@ -429,7 +429,7 @@ pub async fn overview(State(state): State<AppState>, user: CurrentUser) -> Resul
 
     let queues = queues(&state.pool, &state.webhooks).await?;
 
-    let failures: Vec<(String, String, DateTime<Utc>)> = sqlx::query_as(
+    let failures: Vec<(String, String, Moment)> = sqlx::query_as(
         "SELECT DISTINCT ON (destination) destination, last_error, coalesce(abandoned_at, next_attempt_at)
          FROM webhook_deliveries
          WHERE last_error IS NOT NULL AND delivered_at IS NULL
@@ -496,7 +496,7 @@ pub async fn send_test(State(state): State<AppState>, user: CurrentUser, Path(na
         return Err(ApiError::new(StatusCode::NOT_FOUND, format!("no destination named `{name}` is configured")));
     };
 
-    let event = Event::test(&state.webhooks, Utc::now());
+    let event = Event::test(&state.webhooks, Moment::now());
     let mut conn = state.pool.acquire().await?;
     enqueue_to(&mut conn, destination, &event).await?;
     drop(conn);

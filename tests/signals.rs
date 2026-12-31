@@ -14,24 +14,24 @@
 mod support;
 
 use axum::http::StatusCode;
-use chrono::{Datelike, Duration, NaiveDate, Utc};
+use kasl_server::time::{Date, Days, Moment};
 use serde_json::{Value, json};
 use support::TestServer;
 
 /// The Monday of the current week on the server's own calendar.
-fn this_monday() -> NaiveDate {
-    let today = Utc::now().date_naive();
-    today - Duration::days(i64::from(today.weekday().num_days_from_monday()))
+fn this_monday() -> Date {
+    let today = Moment::now().date();
+    today.monday()
 }
 
 /// The Monday `weeks_ago` complete weeks back - week 1 is the last complete
 /// one, which is the most recent week any signal may look at.
-fn monday_weeks_ago(weeks_ago: i64) -> NaiveDate {
-    this_monday() - Duration::weeks(weeks_ago)
+fn monday_weeks_ago(weeks_ago: i64) -> Date {
+    this_monday() - Days::weeks(weeks_ago)
 }
 
 /// A finished day of `hours`, on `date`.
-fn day(date: NaiveDate, hours: i64) -> Value {
+fn day(date: Date, hours: i64) -> Value {
     json!({
         "date": date.to_string(),
         "started_at": format!("{date}T09:00:00-03:00"),
@@ -45,7 +45,7 @@ fn day(date: NaiveDate, hours: i64) -> Value {
 async fn upload_week(server: &TestServer, token: &str, weeks_ago: i64, hours: i64) {
     let monday = monday_weeks_ago(weeks_ago);
     for weekday in 0..5 {
-        let date = monday + Duration::days(weekday);
+        let date = monday + Days(weekday);
         let (status, body) = server.post_day(token, day(date, hours)).await;
         assert_eq!(status, StatusCode::OK, "{body}");
     }
@@ -315,7 +315,7 @@ async fn the_current_week_never_enters_the_arithmetic() {
     for weeks_ago in 1..=4 {
         upload_week(&server, "inside-token", weeks_ago, 8).await;
     }
-    let today = Utc::now().date_naive();
+    let today = Moment::now().date();
     let (status, body) = server.post_day("inside-token", day(today, 1)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
@@ -324,7 +324,7 @@ async fn the_current_week_never_enters_the_arithmetic() {
 
     assert!(signals_for(&body, "inside").is_empty(), "today's single hour is not a week: {body}");
     // And the window says so: it ends before this week began.
-    let to: NaiveDate = body["to"].as_str().expect("a date").parse().expect("a date");
+    let to: Date = body["to"].as_str().expect("a date").parse().expect("a date");
     assert!(to < this_monday(), "the window must stop at the last complete week: {body}");
 }
 
@@ -486,7 +486,7 @@ async fn hours_stay_honest_when_pauses_are_not_stored_one_by_one() {
     assert_eq!(status, StatusCode::OK, "{body}");
 
     let monday = monday_weeks_ago(1);
-    let date = monday + Duration::days(1);
+    let date = monday + Days(1);
     let with_pause = json!({
         "date": date.to_string(),
         "started_at": format!("{date}T09:00:00-03:00"),

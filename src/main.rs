@@ -1,5 +1,6 @@
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
+use kasl_server::time::{Date, Moment, Offset};
 use kasl_server::{app, config, demo, import, provision};
 use sqlx::postgres::PgPoolOptions;
 use tokio::net::TcpListener;
@@ -72,28 +73,24 @@ struct ImportArgs {
     /// it `--timezone -03:00` is read as an unknown flag `-0`, and the operator
     /// is refused for typing exactly what the documentation shows.
     #[arg(long, value_name = "OFFSET", value_parser = parse_offset, allow_hyphen_values = true)]
-    timezone: chrono::FixedOffset,
+    timezone: Offset,
     /// Import only days on or after this date (`YYYY-MM-DD`).
     ///
     /// With `--until`, this is how an employee who moved between time zones is
     /// imported correctly: one run per stretch, each with its own offset.
     #[arg(long, value_name = "DATE")]
-    since: Option<chrono::NaiveDate>,
+    since: Option<Date>,
     /// Import only days on or before this date (`YYYY-MM-DD`).
     #[arg(long, value_name = "DATE")]
-    until: Option<chrono::NaiveDate>,
+    until: Option<Date>,
     /// Read and report what would be imported, without writing anything.
     #[arg(long)]
     dry_run: bool,
 }
 
 /// Parses `-03:00`, `+05:30`, or `Z`.
-fn parse_offset(raw: &str) -> Result<chrono::FixedOffset, String> {
-    // Parsed by borrowing a full timestamp's machinery: the offset alone has no
-    // parser in chrono, and hand-rolling one invites the classic sign mistake.
-    chrono::DateTime::parse_from_rfc3339(&format!("2000-01-01T00:00:00{}", if raw == "Z" { "Z".to_string() } else { raw.to_string() }))
-        .map(|time| *time.offset())
-        .map_err(|_| format!("not a UTC offset: {raw} (expected something like -03:00, +05:30 or Z)"))
+fn parse_offset(raw: &str) -> Result<Offset, String> {
+    kasl_server::time::offset_of(raw).ok_or_else(|| format!("not a UTC offset: {raw} (expected something like -03:00, +05:30 or Z)"))
 }
 
 #[tokio::main]
@@ -236,7 +233,7 @@ async fn serve(pool: sqlx::PgPool, config: config::Config) -> Result<()> {
     // team, which is how a real kasl gets pointed at a demo.
     match (config.demo, demo::status(&pool).await?) {
         (true, demo::Status::Empty) => {
-            let seeded = demo::seed(&pool, chrono::Utc::now()).await?;
+            let seeded = demo::seed(&pool, Moment::now()).await?;
             tracing::info!(
                 people = seeded.people,
                 departments = seeded.departments,
@@ -253,8 +250,8 @@ async fn serve(pool: sqlx::PgPool, config: config::Config) -> Result<()> {
             // Regenerated rather than patched field by field: that was tried
             // twice (the pulse in v0.17.1, the calendar in v0.21) and each
             // time the next milestone brought another field to patch.
-            match demo::regeneration_due(&pool, chrono::Utc::now()).await {
-                Ok(Some(reason)) => match demo::reseed(&pool, chrono::Utc::now()).await {
+            match demo::regeneration_due(&pool, Moment::now()).await {
+                Ok(Some(reason)) => match demo::reseed(&pool, Moment::now()).await {
                     Ok(seeded) => tracing::info!(people = seeded.people, days = seeded.days, ?reason, "generated the demo team again"),
                     Err(error) => tracing::warn!(%error, "failed to regenerate the demo"),
                 },
@@ -442,9 +439,9 @@ mod tests {
 
     #[test]
     fn reads_utc_offsets_in_the_forms_an_operator_would_type() {
-        assert_eq!(parse_offset("-03:00").unwrap().local_minus_utc(), -3 * 3600);
-        assert_eq!(parse_offset("+05:30").unwrap().local_minus_utc(), 5 * 3600 + 1800);
-        assert_eq!(parse_offset("Z").unwrap().local_minus_utc(), 0);
+        assert_eq!(parse_offset("-03:00").unwrap().seconds(), -3 * 3600);
+        assert_eq!(parse_offset("+05:30").unwrap().seconds(), 5 * 3600 + 1800);
+        assert_eq!(parse_offset("Z").unwrap().seconds(), 0);
     }
 
     #[test]

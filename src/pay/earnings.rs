@@ -16,19 +16,19 @@
 
 use std::collections::BTreeMap;
 
+use crate::time::{Date, Days};
 use axum::{
     Json,
     extract::{Query, State},
     response::IntoResponse,
 };
-use chrono::{Days, Months, NaiveDate};
 use rust_decimal::{Decimal, RoundingStrategy, prelude::ToPrimitive};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use uuid::Uuid;
 
 use super::{
-    accrual::{self, AdjustmentView, ClosedPeriod, Figures, Ledger, LineKind, NotAccrued, Total, Worked, first_of_month, last_of_month},
+    accrual::{self, AdjustmentView, ClosedPeriod, Figures, Ledger, LineKind, NotAccrued, Total, Worked},
     currency::Currencies,
     rates::{InBase, Money},
     terms::in_force,
@@ -44,14 +44,14 @@ use crate::{
 
 /// How far back the pace is measured: whole weeks, so that no weekday counts
 /// more often than another.
-const PACE_DAYS: u64 = 28;
+const PACE_DAYS: i64 = 28;
 
 /// Under this many days owed there is no pace to speak of, and the forecast
 /// takes the norm itself.
 const PACE_OWED_DAYS_MIN: i64 = 5;
 
 /// How many months the list goes back.
-const MONTHS_LISTED: u32 = 12;
+const MONTHS_LISTED: i32 = 12;
 
 const SECONDS_PER_DAY: i64 = 86_400;
 
@@ -75,16 +75,16 @@ struct Pace {
 /// whole. Nothing is owed before `since`, the first day the person ever
 /// recorded: somebody who installed the agent last week did not idle through
 /// the three before it.
-fn pace_of(ledger: &Ledger, since: Option<NaiveDate>, today: NaiveDate) -> Pace {
+fn pace_of(ledger: &Ledger, since: Option<Date>, today: Date) -> Pace {
     let by_norm = Pace {
         share: Decimal::ONE,
         measured_days: 0,
     };
     let Some(since) = since else { return by_norm };
-    let from = since.max(today - Days::new(PACE_DAYS));
+    let from = since.max(today - Days(PACE_DAYS));
 
     let (mut worked, mut owed, mut owed_days) = (0_i64, 0_i64, 0);
-    for date in from.iter_days().take_while(|date| *date < today) {
+    for date in from.onward().take_while(|date| *date < today) {
         let day = ledger.days.iter().find(|day| day.date == date);
         let norm = match day {
             Some(day) if day.worked_seconds.is_none() => continue,
@@ -109,10 +109,10 @@ fn pace_of(ledger: &Ledger, since: Option<NaiveDate>, today: NaiveDate) -> Pace 
 ///
 /// A day already recorded is taken as it is, today's too once it has ended;
 /// leave entered ahead stays leave. Answers how many days were put in.
-fn days_foreseen(ledger: &Ledger, pace: Pace, today: NaiveDate, last: NaiveDate) -> (Vec<Worked>, i64) {
+fn days_foreseen(ledger: &Ledger, pace: Pace, today: Date, last: Date) -> (Vec<Worked>, i64) {
     let mut days: Vec<Worked> = ledger.days.iter().filter(|day| day.date < today).copied().collect();
     let mut foreseen = 0;
-    for date in today.iter_days().take_while(|date| *date <= last) {
+    for date in today.through(last) {
         let recorded = ledger.days.iter().find(|day| day.date == date).copied();
         if let Some(day) = recorded.filter(|day| day.worked_seconds.is_some() || !day.kind.owes_the_norm()) {
             days.push(day);
@@ -144,14 +144,11 @@ struct Foreseen {
 /// The forecast of the month `range` is, given what is already `earned` in it;
 /// `None` when no terms are in force on any of its days still to come, for
 /// then there is nothing to price them by.
-fn foresee(ledger: &Ledger, since: Option<NaiveDate>, earned: &Figures, range: &Range, today: NaiveDate, currencies: &Currencies) -> Option<Foreseen> {
+fn foresee(ledger: &Ledger, since: Option<Date>, earned: &Figures, range: &Range, today: Date, currencies: &Currencies) -> Option<Foreseen> {
     if !(range.from..=range.to).contains(&today) {
         return None;
     }
-    today
-        .iter_days()
-        .take_while(|date| *date <= range.to)
-        .find(|date| in_force(&ledger.versions, *date).is_some())?;
+    today.through(range.to).find(|date| in_force(&ledger.versions, *date).is_some())?;
 
     let pace = pace_of(ledger, since, today);
     let (days, foreseen) = days_foreseen(ledger, pace, today, range.to);
@@ -364,10 +361,10 @@ fn piece_lines(figures: &Figures, currencies: &Currencies) -> Vec<PieceLine> {
 pub struct Earnings {
     /// `YYYY-MM`.
     pub month: String,
-    pub from: NaiveDate,
-    pub to: NaiveDate,
+    pub from: Date,
+    pub to: Date,
     /// Today by the server's date, which `earned` is up to.
-    pub as_of: NaiveDate,
+    pub as_of: Date,
     /// Whether every date of the month is in a closed pay period: then these
     /// are the figures it was closed with, and they are final.
     pub closed: bool,
@@ -407,7 +404,7 @@ fn all_closed(range: &Range, closed: &[ClosedPeriod]) -> bool {
         if period.starts_on > next {
             return false;
         }
-        match period.ends_on.succ_opt() {
+        match period.ends_on.tomorrow() {
             Some(after) => next = next.max(after),
             None => return true,
         }
@@ -415,8 +412,8 @@ fn all_closed(range: &Range, closed: &[ClosedPeriod]) -> bool {
     next > range.to
 }
 
-fn month_of(date: NaiveDate) -> String {
-    date.format("%Y-%m").to_string()
+fn month_of(date: Date) -> String {
+    date.format("%Y-%m")
 }
 
 async fn take_home_percent(pool: &PgPool, user_id: Uuid) -> Result<Option<Decimal>, ApiError> {
@@ -434,12 +431,12 @@ async fn month_for(pool: &PgPool, user_id: Uuid, range: Range) -> Result<Earning
     let (figures, closed_periods) = accrual::figures_for(pool, user_id, &range, &money.currencies).await?;
 
     let foreseen = if (range.from..=range.to).contains(&today) {
-        let since: Option<NaiveDate> = sqlx::query_scalar("SELECT min(date) FROM workdays WHERE user_id = $1")
+        let since: Option<Date> = sqlx::query_scalar("SELECT min(date) FROM workdays WHERE user_id = $1")
             .bind(user_id)
             .fetch_one(pool)
             .await?;
         let read = Range {
-            from: range.from.min(today - Days::new(PACE_DAYS)),
+            from: range.from.min(today - Days(PACE_DAYS)),
             to: range.to,
         };
         let ledger = Ledger::load(pool, user_id, &read).await?;
@@ -480,7 +477,7 @@ pub async fn mine(State(state): State<AppState>, user: CurrentUser, Query(query)
         Some(month) => month_bounds(&month)?,
         None => {
             let today = Norm::today(&state.pool).await?;
-            (first_of_month(today), last_of_month(today))
+            (today.first_of_month(), today.last_of_month())
         }
     };
     Ok(Json(month_for(&state.pool, user.user_id, Range { from, to }).await?))
@@ -512,10 +509,11 @@ pub struct MonthView {
 pub async fn my_months(State(state): State<AppState>, user: CurrentUser, Query(query): Query<MonthsQuery>) -> Result<impl IntoResponse, ApiError> {
     let to = match query.to {
         Some(month) => month_bounds(&month)?.1,
-        None => last_of_month(Norm::today(&state.pool).await?),
+        None => Norm::today(&state.pool).await?.last_of_month(),
     };
-    let first = first_of_month(to)
-        .checked_sub_months(Months::new(MONTHS_LISTED - 1))
+    let first = to
+        .first_of_month()
+        .plus_months(1 - MONTHS_LISTED)
         .ok_or_else(|| ApiError::bad_request("`to` is too far back"))?;
     let range = Range { from: first, to };
 
@@ -523,9 +521,12 @@ pub async fn my_months(State(state): State<AppState>, user: CurrentUser, Query(q
     let percent = take_home_percent(&state.pool, user.user_id).await?;
     let (figures, closed) = accrual::figures_for(&state.pool, user.user_id, &range, &money.currencies).await?;
     let months = (0..MONTHS_LISTED)
-        .map(|after| {
-            let from = first + Months::new(after);
-            let month = Range { from, to: last_of_month(from) };
+        .filter_map(|after| first.plus_months(after))
+        .map(|from| {
+            let month = Range {
+                from,
+                to: from.last_of_month(),
+            };
             MonthView {
                 month: month_of(from),
                 closed: all_closed(&month, &closed),
@@ -587,7 +588,7 @@ pub async fn put_take_home(State(state): State<AppState>, user: CurrentUser, Jso
 
 #[cfg(test)]
 mod tests {
-    use chrono::{DateTime, Utc};
+    use crate::time::{Date, Moment};
 
     use super::*;
     use crate::{
@@ -599,7 +600,7 @@ mod tests {
         },
     };
 
-    fn date(text: &str) -> NaiveDate {
+    fn date(text: &str) -> Date {
         text.parse().expect("a calendar date")
     }
 
@@ -618,7 +619,7 @@ mod tests {
             note: None,
             recorded_by: Uuid::nil(),
             recorded_by_name: "books".to_string(),
-            recorded_at: DateTime::<Utc>::UNIX_EPOCH,
+            recorded_at: Moment::UNIX_EPOCH,
             overtime: Overtime::default(),
         }
     }
@@ -632,7 +633,7 @@ mod tests {
             norm: Norm::constant(Decimal::from(8), Decimal::ONE),
             versions: vec![version(basis, rate)],
         };
-        for date in date(from).iter_days().take_while(|day| *day <= date(to)) {
+        for date in date(from).through(date(to)) {
             if ledger.norm.seconds_on(&ledger.calendar, date) > 0 {
                 ledger.days.push(Worked {
                     date,
@@ -791,7 +792,7 @@ mod tests {
             id: 1,
             starts_on: date(from),
             ends_on: date(to),
-            closed_at: DateTime::<Utc>::UNIX_EPOCH,
+            closed_at: Moment::UNIX_EPOCH,
         };
         assert!(!all_closed(&december(), &[]));
         assert!(!all_closed(&december(), &[period("2026-12-01", "2026-12-15")]), "half of it");

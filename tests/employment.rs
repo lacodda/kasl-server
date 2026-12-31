@@ -10,6 +10,7 @@
 mod support;
 
 use axum::http::StatusCode;
+use kasl_server::time::{Date, Days};
 use serde_json::{Value, json};
 use support::{TestDb, TestServer};
 use uuid::Uuid;
@@ -44,7 +45,7 @@ async fn id_of(server: &TestServer, email: &str) -> String {
         .expect("the account exists")
 }
 
-async fn today(server: &TestServer) -> chrono::NaiveDate {
+async fn today(server: &TestServer) -> Date {
     sqlx::query_scalar("SELECT current_date").fetch_one(&server.pool).await.unwrap()
 }
 
@@ -67,11 +68,8 @@ fn day(date: &str) -> Value {
 }
 
 /// The weekdays from `from` to `to`, both included.
-fn weekdays(from: chrono::NaiveDate, to: chrono::NaiveDate) -> i64 {
-    from.iter_days()
-        .take_while(|date| *date <= to)
-        .filter(|date| !kasl_server::calendar::is_weekend(*date))
-        .count() as i64
+fn weekdays(from: Date, to: Date) -> i64 {
+    from.through(to).filter(|date| !kasl_server::calendar::is_weekend(*date)).count() as i64
 }
 
 #[tokio::test]
@@ -125,10 +123,10 @@ async fn deactivating_somebody_stops_their_norm_on_the_day_they_went() {
     let admin = admin_cookie(&server).await;
     let id = id_of(&server, EMPLOYEE.0).await;
     let today = today(&server).await;
-    let (ahead_from, ahead_to) = (today, today + chrono::Duration::days(13));
-    let (past_from, past_to) = (today - chrono::Duration::days(14), today - chrono::Duration::days(1));
+    let (ahead_from, ahead_to) = (today, today + Days(13));
+    let (past_from, past_to) = (today - Days(14), today - Days(1));
 
-    let norm = |from: chrono::NaiveDate, to: chrono::NaiveDate| {
+    let norm = |from: Date, to: Date| {
         let (server, admin, id) = (&server, admin.clone(), id.clone());
         async move {
             let (status, body) = server
@@ -352,7 +350,7 @@ async fn the_upgrade_carries_every_share_and_every_departure_over() {
 
     db.upgrade().await;
 
-    let rows: Vec<(Uuid, Option<chrono::NaiveDate>, Option<rust_decimal::Decimal>)> =
+    let rows: Vec<(Uuid, Option<Date>, Option<rust_decimal::Decimal>)> =
         sqlx::query_as("SELECT user_id, effective_from, work_rate FROM employment ORDER BY id")
             .fetch_all(&db.pool)
             .await

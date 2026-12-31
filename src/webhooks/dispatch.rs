@@ -10,7 +10,7 @@
 
 use std::{sync::Arc, time::Duration};
 
-use chrono::{DateTime, TimeDelta, Utc};
+use crate::time::{Moment, SignedDuration};
 use reqwest::{StatusCode, header};
 use serde::Serialize;
 use sqlx::PgPool;
@@ -44,19 +44,19 @@ const BURST: usize = 50;
 /// The waits between attempts. Nine tries across about a day: long enough to
 /// ride out a chat service's bad night, short enough that an alert is not
 /// delivered on Thursday about Monday.
-const RETRY_AFTER: [TimeDelta; 8] = [
-    TimeDelta::seconds(30),
-    TimeDelta::minutes(2),
-    TimeDelta::minutes(10),
-    TimeDelta::minutes(30),
-    TimeDelta::hours(1),
-    TimeDelta::hours(3),
-    TimeDelta::hours(6),
-    TimeDelta::hours(12),
+const RETRY_AFTER: [SignedDuration; 8] = [
+    SignedDuration::from_secs(30),
+    SignedDuration::from_mins(2),
+    SignedDuration::from_mins(10),
+    SignedDuration::from_mins(30),
+    SignedDuration::from_hours(1),
+    SignedDuration::from_hours(3),
+    SignedDuration::from_hours(6),
+    SignedDuration::from_hours(12),
 ];
 
 /// The longest a receiver's `Retry-After` is taken at its word.
-const LONGEST_REQUESTED_WAIT: TimeDelta = TimeDelta::hours(1);
+const LONGEST_REQUESTED_WAIT: SignedDuration = SignedDuration::from_hours(1);
 
 /// How much of a refusal's body is kept. Enough for Slack's `no_service` or
 /// Telegram's `chat not found`; not enough to store a page of HTML.
@@ -103,7 +103,7 @@ pub fn client() -> reqwest::Client {
 struct Pending {
     id: Uuid,
     attempts: i32,
-    next_attempt_at: DateTime<Utc>,
+    next_attempt_at: Moment,
     payload: sqlx::types::Json<Event>,
 }
 
@@ -115,7 +115,7 @@ enum Outcome {
     Retry {
         status: Option<u16>,
         error: String,
-        wait: Option<TimeDelta>,
+        wait: Option<SignedDuration>,
     },
     /// Not worth trying again: the receiver refused this request for a
     /// reason sending it again will not change.
@@ -126,7 +126,7 @@ enum Outcome {
 }
 
 /// Sends everything that is due, once.
-pub async fn dispatch_due(pool: &PgPool, webhooks: &Webhooks, client: &reqwest::Client, now: DateTime<Utc>) -> Result<Dispatched, ApiError> {
+pub async fn dispatch_due(pool: &PgPool, webhooks: &Webhooks, client: &reqwest::Client, now: Moment) -> Result<Dispatched, ApiError> {
     let mut dispatched = Dispatched::default();
 
     let waiting: Vec<String> = sqlx::query_scalar("SELECT DISTINCT destination FROM webhook_deliveries WHERE delivered_at IS NULL AND abandoned_at IS NULL")
@@ -216,7 +216,7 @@ pub async fn dispatch_due(pool: &PgPool, webhooks: &Webhooks, client: &reqwest::
     Ok(dispatched)
 }
 
-async fn abandon(pool: &PgPool, id: Uuid, attempts: i32, now: DateTime<Utc>, status: Option<u16>, error: &str) -> Result<(), ApiError> {
+async fn abandon(pool: &PgPool, id: Uuid, attempts: i32, now: Moment, status: Option<u16>, error: &str) -> Result<(), ApiError> {
     sqlx::query("UPDATE webhook_deliveries SET abandoned_at = $2, attempts = $3, last_status = $4, last_error = $5 WHERE id = $1")
         .bind(id)
         .bind(now)
@@ -229,7 +229,7 @@ async fn abandon(pool: &PgPool, id: Uuid, attempts: i32, now: DateTime<Utc>, sta
 }
 
 /// Makes one attempt.
-async fn send(client: &reqwest::Client, destination: &Destination, event: &Event, now: DateTime<Utc>) -> Outcome {
+async fn send(client: &reqwest::Client, destination: &Destination, event: &Event, now: Moment) -> Outcome {
     let request = match (&destination.target, destination.kind) {
         (Target::Hook { url }, Kind::Slack) => client.post(url).json(&render::hook_body(render::text(event, destination, Markup::Slack))),
         (Target::Hook { url }, _) => client.post(url).json(&render::hook_body(render::text(event, destination, Markup::Markdown))),
@@ -251,7 +251,7 @@ async fn send(client: &reqwest::Client, destination: &Destination, event: &Event
                 .header(header::CONTENT_TYPE, "application/json")
                 .header("X-Kasl-Event", event.event.name())
                 .header("X-Kasl-Event-Id", event.id.to_string())
-                .header("X-Kasl-Signature", sign::signature(secret, now.timestamp(), &body))
+                .header("X-Kasl-Signature", sign::signature(secret, now.unix_seconds(), &body))
                 .body(body)
         }
     };
@@ -292,7 +292,7 @@ async fn send(client: &reqwest::Client, destination: &Destination, event: &Event
 /// wrong in an hour too. The exceptions are the two that say "not now":
 /// 408 and 429. Everything else, including every 5xx, is the receiver's bad
 /// moment and gets retried.
-fn classify(status: StatusCode, error: String, wait: Option<TimeDelta>) -> Outcome {
+fn classify(status: StatusCode, error: String, wait: Option<SignedDuration>) -> Outcome {
     let code = status.as_u16();
     if status.is_client_error() && code != 408 && code != 429 {
         Outcome::Refused { status: code, error }
@@ -308,9 +308,9 @@ fn classify(status: StatusCode, error: String, wait: Option<TimeDelta>) -> Outco
 /// A `Retry-After` given in seconds. The HTTP-date form is not honoured: no
 /// chat service this sends to uses it, and a wrongly parsed date is a wait of
 /// years.
-fn retry_after(response: &reqwest::Response) -> Option<TimeDelta> {
+fn retry_after(response: &reqwest::Response) -> Option<SignedDuration> {
     let seconds: i64 = response.headers().get(header::RETRY_AFTER)?.to_str().ok()?.trim().parse().ok()?;
-    (seconds >= 0).then(|| TimeDelta::seconds(seconds))
+    (seconds >= 0).then(|| SignedDuration::from_secs(seconds))
 }
 
 /// An error and its causes in one line: "error sending request: connection
@@ -341,7 +341,7 @@ pub fn run_dispatcher(pool: PgPool, webhooks: Arc<Webhooks>, recorder: Arc<Recor
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             ticker.tick().await;
-            let dispatched = dispatch_due(&pool, &webhooks, &client, Utc::now()).await;
+            let dispatched = dispatch_due(&pool, &webhooks, &client, Moment::now()).await;
             recorder.record_run(Task::WebhookDispatch, dispatched.is_ok());
             match dispatched {
                 Ok(done) if done != Dispatched::default() => {
@@ -381,8 +381,8 @@ mod tests {
 
     #[test]
     fn the_retries_span_about_a_day() {
-        let total: TimeDelta = RETRY_AFTER.iter().copied().sum();
-        assert!(total > TimeDelta::hours(20) && total < TimeDelta::hours(26), "{total}");
+        let total: SignedDuration = RETRY_AFTER.iter().copied().sum();
+        assert!(total > SignedDuration::from_hours(20) && total < SignedDuration::from_hours(26), "{total}");
         assert!(RETRY_AFTER.windows(2).all(|pair| pair[0] < pair[1]), "each wait longer than the last");
     }
 }

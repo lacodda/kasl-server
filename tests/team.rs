@@ -10,6 +10,7 @@
 mod support;
 
 use axum::http::StatusCode;
+use kasl_server::time::{Date, Days, Moment};
 use serde_json::{Value, json};
 use support::TestServer;
 
@@ -365,7 +366,7 @@ async fn an_open_day_today_is_reported_as_open() {
     let team = team(&server).await;
 
     // "Today" on the server, because that is what the query compares against.
-    let today = chrono::Utc::now().date_naive().to_string();
+    let today = Moment::now().date().to_string();
     let mut open = day(&today, 7);
     open.as_object_mut().unwrap().remove("ended_at");
     let (status, body) = server.post_day("inside-token", open).await;
@@ -488,8 +489,8 @@ async fn a_running_range_is_measured_against_what_has_come_due() {
     // test machine's own date may already be tomorrow in UTC.
     let today: String = server.scalar("SELECT current_date::text").await;
     let shift = |days: i64| -> String {
-        let date: chrono::NaiveDate = today.parse().unwrap();
-        (date + chrono::Duration::days(days)).to_string()
+        let date: Date = today.parse().unwrap();
+        (date + Days(days)).to_string()
     };
     let (from, to, yesterday) = (shift(-6), shift(6), shift(-1));
     // Today is made a full working day whatever weekday it falls on. On a

@@ -10,13 +10,13 @@
 //! * **A token is shown once.** The server keeps its SHA-256 and nothing else,
 //!   so an issued token that was not written down is replaced, not recovered.
 
+use crate::time::Moment;
 use axum::{
     Json,
     extract::{Path, State},
     http::StatusCode,
     response::IntoResponse,
 };
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -60,12 +60,12 @@ pub struct UserRow {
     /// Agents currently able to report for them.
     pub agents: i64,
     /// The most recent moment any of their agents was heard from.
-    pub last_seen_at: Option<DateTime<Utc>>,
+    pub last_seen_at: Option<Moment>,
     pub department_id: Option<Uuid>,
     /// Carried alongside the id so a list can be rendered without a second
     /// request per row.
     pub department: Option<String>,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Moment,
 }
 
 #[derive(Debug, Deserialize)]
@@ -101,9 +101,9 @@ pub struct UserPatch {
 pub struct AgentRow {
     pub id: Uuid,
     pub name: String,
-    pub revoked_at: Option<DateTime<Utc>>,
-    pub last_seen_at: Option<DateTime<Utc>>,
-    pub created_at: DateTime<Utc>,
+    pub revoked_at: Option<Moment>,
+    pub last_seen_at: Option<Moment>,
+    pub created_at: Moment,
 }
 
 #[derive(Debug, Deserialize)]

@@ -18,8 +18,8 @@ use axum::{
     http::StatusCode,
     routing::get,
 };
-use chrono::NaiveDate;
 use kasl_server::pay::feed::{self, Bank, Feed};
+use kasl_server::time::Date;
 use serde_json::{Value, json};
 use support::TestServer;
 
@@ -304,7 +304,7 @@ impl RecordingBank {
 
     async fn answer(State(bank): State<RecordingBank>, RawQuery(query): RawQuery) -> String {
         let query = query.unwrap_or_default();
-        let day = |name: &str| -> NaiveDate {
+        let day = |name: &str| -> Date {
             query
                 .split('&')
                 .find_map(|pair| pair.strip_prefix(name)?.strip_prefix('='))
@@ -316,7 +316,7 @@ impl RecordingBank {
         bank.asked.lock().unwrap().push(format!("{from}..{to}"));
         let mut csv = String::new();
         for (date, dollars) in TABLES {
-            let date: NaiveDate = date.parse().unwrap();
+            let date: Date = date.parse().unwrap();
             if (from..=to).contains(&date) {
                 if csv.is_empty() {
                     csv.push_str("KEY,FREQ,CURRENCY,CURRENCY_DENOM,EXR_TYPE,EXR_SUFFIX,TIME_PERIOD,OBS_VALUE\r\n");
@@ -343,7 +343,7 @@ async fn a_bank_is_asked_for_what_is_missing_and_no_more() {
 
     let bank = RecordingBank::default();
     let feed = Feed::at(Bank::Ecb, bank.serve().await);
-    let day = |text: &str| text.parse::<NaiveDate>().unwrap();
+    let day = |text: &str| text.parse::<Date>().unwrap();
 
     let days = feed::fetch(&server.pool, &feed, day("2026-10-20")).await.expect("the bank answers");
     // From a little before the first day of anybody's money: the table in force
@@ -373,7 +373,7 @@ async fn a_bank_that_answers_with_an_error_loses_nothing_kept() {
     let Some(server) = TestServer::start().await else { return };
     let (books, _) = bookkeeper_and_employee(&server).await;
     let bank = RecordingBank::default();
-    let day = |text: &str| text.parse::<NaiveDate>().unwrap();
+    let day = |text: &str| text.parse::<Date>().unwrap();
     feed::fetch(&server.pool, &Feed::at(Bank::Ecb, bank.serve().await), day("2026-10-20"))
         .await
         .expect("the bank answers");

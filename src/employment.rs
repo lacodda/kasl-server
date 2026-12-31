@@ -34,13 +34,13 @@
 
 use std::collections::HashMap;
 
+use crate::time::{Date, Moment};
 use axum::{
     Json,
     extract::{Path, State},
     http::StatusCode,
     response::IntoResponse,
 };
-use chrono::{DateTime, NaiveDate, Utc};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use sqlx::{PgExecutor, PgPool};
@@ -66,8 +66,8 @@ const SHARE_MAX: i64 = 2;
 
 /// Where a version starts, for the rule that orders them: "from the start"
 /// comes before every date.
-fn start_of(effective_from: Option<NaiveDate>) -> NaiveDate {
-    effective_from.unwrap_or(NaiveDate::MIN)
+fn start_of(effective_from: Option<Date>) -> Date {
+    effective_from.unwrap_or(Date::MIN)
 }
 
 /// One version of a person's employment, as stored.
@@ -76,26 +76,26 @@ pub struct Version {
     pub id: i64,
     pub user_id: Uuid,
     /// `None`: from the start, before every dated version.
-    pub effective_from: Option<NaiveDate>,
+    pub effective_from: Option<Date>,
     /// The share of a full day owed from `effective_from`; `None` when the
     /// person is not employed from it.
     pub work_rate: Option<Decimal>,
     /// The account is switched off once `effective_from` has come (ADR 0038).
     pub close_account: bool,
     /// When it was.
-    pub account_closed_at: Option<DateTime<Utc>>,
+    pub account_closed_at: Option<Moment>,
     pub note: Option<String>,
     /// `None` where the server wrote the version itself.
     pub recorded_by: Option<Uuid>,
     pub recorded_by_name: Option<String>,
-    pub recorded_at: DateTime<Utc>,
+    pub recorded_at: Moment,
 }
 
 impl Versioned for Version {
     fn id(&self) -> i64 {
         self.id
     }
-    fn effective_from(&self) -> NaiveDate {
+    fn effective_from(&self) -> Date {
         start_of(self.effective_from)
     }
 }
@@ -105,7 +105,7 @@ impl Versioned for Version {
 pub struct Span {
     pub id: i64,
     /// `None`: from the start.
-    pub effective_from: Option<NaiveDate>,
+    pub effective_from: Option<Date>,
     pub work_rate: Option<Decimal>,
 }
 
@@ -113,7 +113,7 @@ impl Versioned for Span {
     fn id(&self) -> i64 {
         self.id
     }
-    fn effective_from(&self) -> NaiveDate {
+    fn effective_from(&self) -> Date {
         start_of(self.effective_from)
     }
 }
@@ -142,7 +142,7 @@ impl Employment {
     /// The share of a full day owed on `date`: zero while the person is not
     /// employed, and a full day where no version says anything. The one
     /// answer every norm uses.
-    pub fn share_on(&self, date: NaiveDate) -> Decimal {
+    pub fn share_on(&self, date: Date) -> Decimal {
         match history::in_force(&self.spans, date) {
             Some(span) => span.work_rate.unwrap_or(Decimal::ZERO),
             None => Decimal::ONE,
@@ -150,7 +150,7 @@ impl Employment {
     }
 
     /// Whether the person was employed on `date`, at any share.
-    pub fn employed_on(&self, date: NaiveDate) -> bool {
+    pub fn employed_on(&self, date: Date) -> bool {
         history::in_force(&self.spans, date).is_none_or(|span| span.work_rate.is_some())
     }
 
@@ -158,7 +158,7 @@ impl Employment {
     /// norm: the one owed, or - while they are not employed - the last one
     /// they had before it, or the first they had after. A screen saying "part
     /// time" about a month reads this.
-    pub fn share_as_of(&self, date: NaiveDate) -> Decimal {
+    pub fn share_as_of(&self, date: Date) -> Decimal {
         if self.employed_on(date) {
             return self.share_on(date);
         }
@@ -193,7 +193,7 @@ impl Employment {
         if ids.is_empty() {
             return Ok(HashMap::new());
         }
-        let rows: Vec<(Uuid, i64, Option<NaiveDate>, Option<Decimal>)> =
+        let rows: Vec<(Uuid, i64, Option<Date>, Option<Decimal>)> =
             sqlx::query_as("SELECT user_id, id, effective_from, work_rate FROM employment WHERE user_id = ANY($1)")
                 .bind(ids)
                 .fetch_all(pool)
@@ -212,7 +212,7 @@ impl Employment {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Checked {
     /// `None`: from the start.
-    pub effective_from: Option<NaiveDate>,
+    pub effective_from: Option<Date>,
     /// `None` records that the person is not employed from the date.
     pub work_rate: Option<Decimal>,
     /// Switch the account off once the date has come (ADR 0038).
@@ -253,7 +253,7 @@ where
 /// Versions starting after today are left as they are: a change planned for
 /// next month is the administrator's to keep or correct, not the switch's to
 /// guess about.
-pub fn on_switch(employment: &Employment, today: NaiveDate, active: bool) -> Option<Checked> {
+pub fn on_switch(employment: &Employment, today: Date, active: bool) -> Option<Checked> {
     match (active, employment.employed_on(today)) {
         (false, true) => Some(Checked {
             effective_from: Some(today),
@@ -288,7 +288,7 @@ pub enum Status {
 pub struct History {
     pub user_id: Uuid,
     /// The day each `state` was read on: the server's date (ADR 0003).
-    pub as_of: NaiveDate,
+    pub as_of: Date,
     /// Whether the person is employed on `as_of`, and the share they owe -
     /// zero when they are not.
     pub employed: bool,
@@ -303,17 +303,17 @@ pub struct History {
 pub struct VersionView {
     pub id: i64,
     /// `null`: from the start.
-    pub effective_from: Option<NaiveDate>,
+    pub effective_from: Option<Date>,
     pub status: Status,
     /// The share of a full day; absent when the person is not employed.
     pub work_rate: Option<Decimal>,
     /// Whether the account is switched off once `effective_from` has come.
     pub close_account: bool,
     /// When the server did that, if it has.
-    pub account_closed_at: Option<DateTime<Utc>>,
+    pub account_closed_at: Option<Moment>,
     pub note: Option<String>,
     pub state: Standing,
-    pub recorded_at: DateTime<Utc>,
+    pub recorded_at: Moment,
     /// Who entered it; absent where the server wrote it itself.
     pub recorded_by: Option<Recorder>,
 }
@@ -335,7 +335,7 @@ pub struct NewVersion {
     /// A date, or `null` for "from the start". Required either way: a request
     /// that forgot the date must not be read as reaching back over everything.
     #[serde(deserialize_with = "Option::deserialize")]
-    pub effective_from: Option<NaiveDate>,
+    pub effective_from: Option<Date>,
     #[serde(default)]
     pub work_rate: Option<Decimal>,
     /// `false` records that the person is not employed from
@@ -360,7 +360,7 @@ fn employed_by_default() -> bool {
 impl NewVersion {
     /// Everything a version says, checked before anything is written. `today`
     /// is what tells a leaving recorded ahead from one recorded after it.
-    pub fn check(self, today: NaiveDate) -> Result<Checked, ApiError> {
+    pub fn check(self, today: Date) -> Result<Checked, ApiError> {
         let work_rate = match (self.work_rate, self.employed) {
             (Some(_), false) => return Err(ApiError::bad_request("somebody not employed owes no share: leave work_rate out")),
             (None, true) => return Err(ApiError::bad_request("give the share of a full day as work_rate, or \"employed\": false")),
@@ -529,7 +529,7 @@ pub async fn record(
 mod tests {
     use super::*;
 
-    fn date(text: &str) -> NaiveDate {
+    fn date(text: &str) -> Date {
         text.parse().expect("a test date")
     }
 

@@ -10,13 +10,13 @@
 mod support;
 
 use axum::http::StatusCode;
-use chrono::{SecondsFormat, Utc};
+use kasl_server::time::{Moment, SignedDuration};
 use serde_json::{Value, json};
 use support::TestServer;
 
 /// A pulse stamped now, in the shape an agent sends.
 fn pulse(state: &str) -> Value {
-    json!({ "state": state, "at": Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true) })
+    json!({ "state": state, "at": Moment::now().to_the_second() })
 }
 
 /// The live row for one user id.
@@ -161,12 +161,12 @@ async fn a_pulse_from_the_future_is_refused() {
     let Some(server) = TestServer::start().await else { return };
     let (admin, token, id) = one_employee(&server).await;
 
-    let ahead = Utc::now() + chrono::Duration::hours(2);
+    let ahead = Moment::now() + SignedDuration::from_hours(2);
     let (status, body) = server
         .post_with_header(
             "/api/v1/agent/heartbeat",
             Some(&format!("Bearer {token}")),
-            json!({ "state": "working", "at": ahead.to_rfc3339_opts(SecondsFormat::Secs, true) }),
+            json!({ "state": "working", "at": ahead.to_the_second() }),
         )
         .await;
 

@@ -31,13 +31,13 @@
 //! rather than restated. Who may withdraw is whoever wrote it, or an
 //! administrator.
 
+use crate::time::{Date, Days, Moment};
 use axum::{
     Json,
     extract::{Path, State},
     http::StatusCode,
     response::IntoResponse,
 };
-use chrono::{DateTime, Duration, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, PgExecutor};
 use uuid::Uuid;
@@ -58,7 +58,7 @@ pub const MAX_DAYS_AHEAD: i64 = 366;
 pub struct Note {
     pub id: Uuid,
     /// The person's local date it is written on.
-    pub date: NaiveDate,
+    pub date: Date,
     pub text: String,
     /// Who wrote it, so a screen can offer its author the way to withdraw it.
     /// Absent once that account is gone from the installation.
@@ -66,7 +66,7 @@ pub struct Note {
     /// Their name as it is now. The notice that announced the note keeps the
     /// name it was written under; this is the day's own view of it.
     pub author: Option<String>,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Moment,
 }
 
 /// The standing notes on one person's days in a range, oldest first.
@@ -93,7 +93,7 @@ pub async fn for_range(executor: impl PgExecutor<'_>, user_id: Uuid, range: &Ran
 /// A note being written.
 #[derive(Debug, Deserialize)]
 pub struct NewNote {
-    pub date: NaiveDate,
+    pub date: Date,
     pub text: String,
 }
 
@@ -102,7 +102,7 @@ pub struct NewNote {
 /// Separate from the handler so the rules can be read - and tested - without a
 /// database behind them. `today` is the server's: a note is refused for being
 /// too far ahead of the day the server is in, not of the author's.
-pub fn validate(new: &NewNote, today: NaiveDate) -> Result<String, ApiError> {
+pub fn validate(new: &NewNote, today: Date) -> Result<String, ApiError> {
     // Trimmed, so a note of spaces is refused as empty rather than stored as
     // one, and so the limit counts what the person will read.
     let text = new.text.trim();
@@ -113,7 +113,7 @@ pub fn validate(new: &NewNote, today: NaiveDate) -> Result<String, ApiError> {
     if length > MAX_CHARS {
         return Err(ApiError::bad_request(format!("a note is at most {MAX_CHARS} characters, this one is {length}")));
     }
-    if new.date > today + Duration::days(MAX_DAYS_AHEAD) {
+    if new.date > today + Days(MAX_DAYS_AHEAD) {
         return Err(ApiError::bad_request(format!(
             "a note is dated at most {MAX_DAYS_AHEAD} days ahead; {} is further",
             new.date
@@ -149,7 +149,7 @@ pub async fn create(
         return Err(ApiError::bad_request("a note is written on somebody else's day"));
     }
 
-    let text = validate(&new, Utc::now().date_naive())?;
+    let text = validate(&new, Moment::now().date())?;
 
     let (active, subject_email): (bool, String) = sqlx::query_as("SELECT active, email FROM users WHERE id = $1")
         .bind(target)
@@ -187,7 +187,7 @@ pub async fn create(
 /// the demo shows the rows a real note leaves (the same reason its days go
 /// through `import::write_day`). Checks nothing: whoever calls it has decided
 /// the author may write here and the text is a note.
-pub async fn write(conn: &mut PgConnection, user_id: Uuid, date: NaiveDate, author_id: Uuid, text: &str) -> Result<Note, sqlx::Error> {
+pub async fn write(conn: &mut PgConnection, user_id: Uuid, date: Date, author_id: Uuid, text: &str) -> Result<Note, sqlx::Error> {
     let note: Note = sqlx::query_as(
         "WITH written AS (
              INSERT INTO day_notes (user_id, date, author_id, text) VALUES ($1, $2, $3, $4)
@@ -221,7 +221,7 @@ pub async fn write(conn: &mut PgConnection, user_id: Uuid, date: NaiveDate, auth
 #[derive(Debug, Serialize)]
 pub struct Withdrawn {
     pub id: Uuid,
-    pub withdrawn_at: DateTime<Utc>,
+    pub withdrawn_at: Moment,
 }
 
 /// `DELETE /api/v1/notes/{id}`: takes a note back.
@@ -235,7 +235,7 @@ pub struct Withdrawn {
 pub async fn withdraw(State(state): State<AppState>, user: CurrentUser, Path(id): Path<Uuid>) -> Result<impl IntoResponse, ApiError> {
     require_manager_or_admin(&user)?;
 
-    let found: Option<(Uuid, NaiveDate, Option<Uuid>, bool, String)> = sqlx::query_as(
+    let found: Option<(Uuid, Date, Option<Uuid>, bool, String)> = sqlx::query_as(
         "SELECT n.user_id, n.date, n.author_id, n.withdrawn_at IS NOT NULL, u.email
          FROM day_notes n JOIN users u ON u.id = n.user_id
          WHERE n.id = $1",
@@ -265,7 +265,7 @@ pub async fn withdraw(State(state): State<AppState>, user: CurrentUser, Path(id)
 
     // `withdrawn_at IS NULL` in the statement as well as above: two clicks
     // racing each other withdraw it once, and the second is told so.
-    let withdrawn_at: Option<DateTime<Utc>> =
+    let withdrawn_at: Option<Moment> =
         sqlx::query_scalar("UPDATE day_notes SET text = NULL, withdrawn_at = now() WHERE id = $1 AND withdrawn_at IS NULL RETURNING withdrawn_at")
             .bind(id)
             .fetch_optional(&state.pool)
@@ -297,7 +297,7 @@ mod tests {
         }
     }
 
-    fn today() -> NaiveDate {
+    fn today() -> Date {
         "2026-09-30".parse().unwrap()
     }
 
@@ -333,10 +333,10 @@ mod tests {
     fn a_note_may_be_dated_ahead_up_to_a_year() {
         // The edge on both sides: leave approved a year out is a note, a year
         // and a day is a mistyped year.
-        let edge = today() + Duration::days(MAX_DAYS_AHEAD);
+        let edge = today() + Days(MAX_DAYS_AHEAD);
         assert!(validate(&note(&edge.to_string(), "Approved."), today()).is_ok());
 
-        let past_it = edge + Duration::days(1);
+        let past_it = edge + Days(1);
         let error = validate(&note(&past_it.to_string(), "Approved."), today()).unwrap_err();
         assert_eq!(error.status(), StatusCode::BAD_REQUEST);
     }

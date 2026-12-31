@@ -10,6 +10,7 @@
 
 mod support;
 
+use kasl_server::time::{Date, Days, Moment};
 use std::collections::HashMap;
 
 use axum::http::{StatusCode, header};
@@ -375,10 +376,10 @@ async fn a_revoked_token_reads_nothing_and_a_second_revoke_changes_nothing() {
     let (status, body) = server.get_with_header("/api/bi/v1/people", Some(&bearer(&token))).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
 
-    let revoked_at: chrono::DateTime<chrono::Utc> = server.scalar("SELECT revoked_at FROM read_tokens").await;
+    let revoked_at: Moment = server.scalar("SELECT revoked_at FROM read_tokens").await;
     let (status, _, _) = server.delete_with_cookie(&format!("/api/v1/read-tokens/{id}"), cast.manager.as_deref()).await;
     assert_eq!(status, StatusCode::NO_CONTENT, "revoking twice is still revoked");
-    let again: chrono::DateTime<chrono::Utc> = server.scalar("SELECT revoked_at FROM read_tokens").await;
+    let again: Moment = server.scalar("SELECT revoked_at FROM read_tokens").await;
     assert_eq!(revoked_at, again, "when access ended is a fact a second click must not rewrite");
 }
 
@@ -449,22 +450,12 @@ async fn issuing_and_revoking_are_recorded_and_reading_is_not() {
     // A dashboard polls; the log must not fill with it. The token's last use
     // is what moves instead.
     let before = server.count("audit_log").await;
-    assert!(
-        server
-            .optional_scalar::<chrono::DateTime<chrono::Utc>>("SELECT last_used_at FROM read_tokens")
-            .await
-            .is_none()
-    );
+    assert!(server.optional_scalar::<Moment>("SELECT last_used_at FROM read_tokens").await.is_none());
     for _ in 0..3 {
         rows(&server, &token, &format!("/api/bi/v1/days?{MONTH}")).await;
     }
     assert_eq!(server.count("audit_log").await, before, "reads are not recorded one by one");
-    assert!(
-        server
-            .optional_scalar::<chrono::DateTime<chrono::Utc>>("SELECT last_used_at FROM read_tokens")
-            .await
-            .is_some()
-    );
+    assert!(server.optional_scalar::<Moment>("SELECT last_used_at FROM read_tokens").await.is_some());
 
     let (status, _, _) = server.delete_with_cookie(&format!("/api/v1/read-tokens/{id}"), cast.manager.as_deref()).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
@@ -548,8 +539,8 @@ async fn the_summary_is_the_team_table_s_rows() {
     // A month over, and a fortnight running through today - where what has
     // come due and what the range asks part ways, and a summary that mixed
     // the two up would still agree about August.
-    let today: chrono::NaiveDate = server.scalar("SELECT current_date").await;
-    let running = format!("from={}&to={}", today - chrono::Days::new(3), today + chrono::Days::new(10));
+    let today: Date = server.scalar("SELECT current_date").await;
+    let running = format!("from={}&to={}", today - Days(3), today + Days(10));
     for range in [MONTH.to_string(), running.clone()] {
         let (status, team) = server.get_with_cookie(&format!("/api/v1/team/days?{range}"), cast.admin.as_deref()).await;
         assert_eq!(status, StatusCode::OK, "{team}");

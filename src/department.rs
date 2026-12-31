@@ -5,13 +5,13 @@
 //! department names its own manager - so "who may see whom" is one join rather
 //! than a rule to remember (ADR 0009).
 
+use crate::time::Moment;
 use axum::{
     Json,
     extract::{Path, State},
     http::StatusCode,
     response::IntoResponse,
 };
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -27,7 +27,7 @@ pub struct DepartmentRow {
     pub manager: Option<String>,
     /// How many people are filed here. The number an admin actually looks at.
     pub members: i64,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Moment,
 }
 
 #[derive(Debug, Deserialize)]

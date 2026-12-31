@@ -21,13 +21,13 @@
 
 use std::marker::PhantomData;
 
+use crate::time::Moment;
 use axum::{
     Json,
     extract::{FromRequestParts, Path, State},
     http::{StatusCode, request::Parts},
     response::IntoResponse,
 };
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -177,9 +177,9 @@ pub struct TokenRow {
     /// The owner's display name, so an administrator's list needs no second
     /// request per row.
     pub owner: String,
-    pub created_at: DateTime<Utc>,
-    pub last_used_at: Option<DateTime<Utc>>,
-    pub revoked_at: Option<DateTime<Utc>>,
+    pub created_at: Moment,
+    pub last_used_at: Option<Moment>,
+    pub revoked_at: Option<Moment>,
 }
 
 #[derive(Debug, Deserialize)]

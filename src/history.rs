@@ -12,7 +12,7 @@
 //! version applies to a date is [`in_force`], and nothing else may answer it:
 //! a second copy of the rule is a second answer waiting to disagree.
 
-use chrono::NaiveDate;
+use crate::time::Date;
 use serde::Serialize;
 
 /// A version in a history.
@@ -22,14 +22,14 @@ pub trait Versioned {
     /// because two writes can share a clock reading.
     fn id(&self) -> i64;
     /// The first date the version applies to.
-    fn effective_from(&self) -> NaiveDate;
+    fn effective_from(&self) -> Date;
 }
 
 impl<T: Versioned + ?Sized> Versioned for &T {
     fn id(&self) -> i64 {
         (**self).id()
     }
-    fn effective_from(&self) -> NaiveDate {
+    fn effective_from(&self) -> Date {
         (**self).effective_from()
     }
 }
@@ -40,7 +40,7 @@ impl<T: Versioned + ?Sized> Versioned for &T {
 /// start; of two with the same start, the one recorded later. Before the first
 /// version nothing applies, and that is answered as `None` - what it means is
 /// the caller's to say: no terms is not a rate of zero.
-pub fn in_force<T: Versioned>(versions: &[T], date: NaiveDate) -> Option<&T> {
+pub fn in_force<T: Versioned>(versions: &[T], date: Date) -> Option<&T> {
     versions
         .iter()
         .filter(|version| version.effective_from() <= date)
@@ -68,7 +68,7 @@ pub enum Standing {
 }
 
 /// The state of `version` among `versions` on `today`.
-pub fn standing<T: Versioned>(version: &T, versions: &[T], today: NaiveDate) -> Standing {
+pub fn standing<T: Versioned>(version: &T, versions: &[T], today: Date) -> Standing {
     let corrected = versions
         .iter()
         .any(|other| other.effective_from() == version.effective_from() && other.id() > version.id());
@@ -94,12 +94,12 @@ mod tests {
         fn id(&self) -> i64 {
             self.0
         }
-        fn effective_from(&self) -> NaiveDate {
+        fn effective_from(&self) -> Date {
             self.1.parse().expect("a test date")
         }
     }
 
-    fn date(text: &str) -> NaiveDate {
+    fn date(text: &str) -> Date {
         text.parse().expect("a test date")
     }
 

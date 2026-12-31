@@ -22,9 +22,9 @@
 //! an operator's own import takes - rather than through a private INSERT, so
 //! the demo exercises the same rows the dashboards were built on.
 
+use crate::time::{Date, Days, LocalTime, Moment, Offset, SignedDuration, Weekday};
 use anyhow::{Context, Result, bail};
 use axum::{Json, extract::State, http::StatusCode, response::IntoResponse};
-use chrono::{DateTime, Datelike, Duration, NaiveDateTime, NaiveTime, Utc, Weekday};
 use rust_decimal::Decimal;
 use serde::Serialize;
 use sqlx::PgPool;
@@ -42,7 +42,6 @@ use crate::{
     model::UserRole,
     notes,
     pay::{
-        accrual::first_of_month,
         adjustment,
         currency::{Currencies, Currency},
         earnings,
@@ -185,8 +184,8 @@ impl Person {
         format!("demo-{}", self.first.to_ascii_lowercase())
     }
 
-    fn offset(&self) -> chrono::FixedOffset {
-        chrono::FixedOffset::east_opt(self.offset_minutes * 60).expect("the offsets in the team table are valid")
+    fn offset(&self) -> Offset {
+        Offset::from_seconds(self.offset_minutes * 60).expect("the offsets in the team table are valid")
     }
 }
 
@@ -481,7 +480,7 @@ fn hired(person: &'static str, basis: Basis, rate: &str, currency: &str, overtim
         weeks_ago: WEEKS + 1,
         days_later: 0,
         version: NewVersion {
-            effective_from: chrono::NaiveDate::MIN,
+            effective_from: Date::MIN,
             basis,
             rate: rate.to_string(),
             currency: currency.to_string(),
@@ -725,7 +724,7 @@ const GENERATOR: &str = env!("CARGO_PKG_VERSION");
 ///
 /// Refuses a database that holds accounts already - the check is here as
 /// well as in `status`, because this is the function that writes.
-pub async fn seed(pool: &PgPool, now: DateTime<Utc>) -> Result<Seeded> {
+pub async fn seed(pool: &PgPool, now: Moment) -> Result<Seeded> {
     match status(pool).await? {
         Status::Empty => {}
         Status::Demo => bail!("this database already holds the demo team"),
@@ -802,7 +801,7 @@ pub async fn seed(pool: &PgPool, now: DateTime<Utc>) -> Result<Seeded> {
         .position(Person::keeps_the_pay)
         .map(|index| user_ids[index])
         .expect("the team has a bookkeeper");
-    let seed_monday = now.date_naive() - Duration::days(i64::from(now.date_naive().weekday().num_days_from_monday()));
+    let seed_monday = now.date().monday();
 
     // The one share that is not a full day: why one row on the dashboard is
     // shorter than the rest, and how the screen says so rather than leaving it
@@ -834,7 +833,7 @@ pub async fn seed(pool: &PgPool, now: DateTime<Utc>) -> Result<Seeded> {
             .map(|index| user_ids[index])
             .expect("every version in the table names a member of the team");
         let mut version = demo.version;
-        version.effective_from = seed_monday - Duration::weeks(demo.weeks_ago) + Duration::days(demo.days_later);
+        version.effective_from = seed_monday - Days::weeks(demo.weeks_ago) + Days(demo.days_later);
         let version = version
             .check(&Currencies::default())
             .map_err(|error| anyhow::anyhow!("the demo's pay for {}: {error}", demo.person))?;
@@ -845,7 +844,7 @@ pub async fn seed(pool: &PgPool, now: DateTime<Utc>) -> Result<Seeded> {
     // A calendar with something in it, placed relative to the seed like the
     // history is. A demo with an empty calendar would show every weekday at a
     // full norm, which is the one case the feature does not need to exist for.
-    let today = now.date_naive();
+    let today = now.date();
     for (date, kind, note) in demo_calendar(now) {
         sqlx::query("INSERT INTO calendar_days (date, kind, note) VALUES ($1, $2, $3) ON CONFLICT (date) DO NOTHING")
             .bind(date)
@@ -870,7 +869,7 @@ pub async fn seed(pool: &PgPool, now: DateTime<Utc>) -> Result<Seeded> {
 
     // Through `notes::write`, the path a manager's own note takes, so the
     // demo carries the rows a real one leaves - the notice included.
-    let monday = today - Duration::days(i64::from(today.weekday().num_days_from_monday()));
+    let monday = today.monday();
     let member = |prefix: &str| {
         TEAM.iter()
             .position(|person| person.email().starts_with(&format!("{prefix}@")))
@@ -878,15 +877,9 @@ pub async fn seed(pool: &PgPool, now: DateTime<Utc>) -> Result<Seeded> {
             .expect("every note in the table names members of the team")
     };
     for note in &NOTES {
-        notes::write(
-            &mut tx,
-            member(note.subject),
-            monday + Duration::days(note.from_monday),
-            member(note.author),
-            note.text,
-        )
-        .await
-        .with_context(|| format!("failed to write the note for {}", note.subject))?;
+        notes::write(&mut tx, member(note.subject), monday + Days(note.from_monday), member(note.author), note.text)
+            .await
+            .with_context(|| format!("failed to write the note for {}", note.subject))?;
         seeded.notes += 1;
     }
     tx.commit().await?;
@@ -907,14 +900,15 @@ pub async fn seed(pool: &PgPool, now: DateTime<Utc>) -> Result<Seeded> {
         // day for most, this very moment for the open one, never for the
         // agent that never reported. The dashboard's "last data 2 d ago" and
         // "never reported" come from here.
-        let last_seen: Option<DateTime<Utc>> = match pattern {
+        let last_seen: Option<Moment> = match pattern {
             Pattern::Never => None,
             Pattern::Open => Some(now),
             _ => days
                 .iter()
                 .filter_map(|day| day.end)
                 .max()
-                .map(|end| import::at_offset(end, person.offset()).with_timezone(&Utc)),
+                .map(|end| import::at_offset(end, person.offset()))
+                .transpose()?,
         };
         let (pulse, age) = pulse_for(pattern);
         sqlx::query(
@@ -934,7 +928,7 @@ pub async fn seed(pool: &PgPool, now: DateTime<Utc>) -> Result<Seeded> {
     // After the days, whose finished tasks the units are tied to.
     // The rate from before the eight weeks of history, like the terms, so
     // every entry over it is priced.
-    let rated_from = seed_monday - Duration::weeks(WEEKS + 1);
+    let rated_from = seed_monday - Days::weeks(WEEKS + 1);
     seeded.piece_work += seed_piecework(pool, member(PIECEWORKER), bookkeeper, rated_from).await?;
 
     seeded.exchange_rates = seed_rates(pool, bookkeeper, rated_from).await?;
@@ -1016,14 +1010,14 @@ pub async fn seed(pool: &PgPool, now: DateTime<Utc>) -> Result<Seeded> {
 struct PayBooks {
     kind: PeriodKind,
     /// The start of the first period anybody worked in.
-    from: chrono::NaiveDate,
+    from: Date,
     /// The end of the last period closed: the one before the last that has
     /// ended.
-    closed_through: chrono::NaiveDate,
+    closed_through: Date,
     /// A date in the last closed period, and one in the period that has ended
     /// and is left open.
-    in_closed: chrono::NaiveDate,
-    in_open: chrono::NaiveDate,
+    in_closed: Date,
+    in_open: Date,
 }
 
 impl PayBooks {
@@ -1034,23 +1028,23 @@ impl PayBooks {
     /// The schedule starts with the history's first weekday, not with its
     /// month: a history that begins on the sixteenth would otherwise open with
     /// a closed period nobody has a day in.
-    fn of(today: chrono::NaiveDate) -> Self {
+    fn of(today: Date) -> Self {
         let kind = PeriodKind::HalfMonth;
-        let mut first_worked = today - Duration::weeks(WEEKS);
-        while matches!(first_worked.weekday(), Weekday::Sat | Weekday::Sun) {
-            first_worked += Duration::days(1);
+        let mut first_worked = today - Days::weeks(WEEKS);
+        while first_worked.is_weekend() {
+            first_worked += Days(1);
         }
-        let from = period::containing(kind, first_of_month(first_worked), first_worked).starts_on;
+        let from = period::containing(kind, first_worked.first_of_month(), first_worked).starts_on;
         let current = period::containing(kind, from, today);
-        let ended = period::containing(kind, from, current.starts_on - Duration::days(1));
-        let closed_through = ended.starts_on - Duration::days(1);
+        let ended = period::containing(kind, from, current.starts_on - Days(1));
+        let closed_through = ended.starts_on - Days(1);
         let last_closed = period::containing(kind, from, closed_through);
         Self {
             kind,
             from,
             closed_through,
-            in_closed: last_closed.starts_on + Duration::days(2),
-            in_open: ended.starts_on + Duration::days(1),
+            in_closed: last_closed.starts_on + Days(2),
+            in_open: ended.starts_on + Days(1),
         }
     }
 }
@@ -1109,7 +1103,7 @@ const WORTH_OF_A_EURO: [(&str, &str); 6] = [("USD", "1.17"), ("INR", "105"), ("J
 
 /// Sets the base currency and enters a rate for every other, from before the
 /// first day anybody was paid for: a total with everything in it.
-async fn seed_rates(pool: &PgPool, bookkeeper: Uuid, from: chrono::NaiveDate) -> Result<usize> {
+async fn seed_rates(pool: &PgPool, bookkeeper: Uuid, from: Date) -> Result<usize> {
     let mut tx = pool.begin().await?;
     sqlx::query("UPDATE settings SET base_currency = $1 WHERE singleton")
         .bind(BASE_CURRENCY)
@@ -1144,7 +1138,7 @@ const PIECE_ENTRIES: i64 = 6;
 /// Writes the piecework of [`PIECEWORKER`]: a rate from the hire, and an entry
 /// on the day each of his newest finished tasks was finished, tied to it - the
 /// first of them corrected, as a bookkeeper who typed one too few would.
-async fn seed_piecework(pool: &PgPool, person: Uuid, bookkeeper: Uuid, rated_from: chrono::NaiveDate) -> Result<usize> {
+async fn seed_piecework(pool: &PgPool, person: Uuid, bookkeeper: Uuid, rated_from: Date) -> Result<usize> {
     let mut tx = pool.begin().await?;
     let rate = piece::CheckedRate {
         unit: PIECE_UNIT.to_string(),
@@ -1158,7 +1152,7 @@ async fn seed_piecework(pool: &PgPool, person: Uuid, bookkeeper: Uuid, rated_fro
 
     // The date a chain first reached a hundred per cent is the day it was
     // finished.
-    let finished: Vec<(i32, chrono::NaiveDate)> = sqlx::query_as(
+    let finished: Vec<(i32, Date)> = sqlx::query_as(
         "SELECT agent_group_id, min(date) FROM tasks
          WHERE user_id = $1 AND completeness = 100
          GROUP BY agent_group_id
@@ -1204,12 +1198,12 @@ async fn seed_piecework(pool: &PgPool, person: Uuid, bookkeeper: Uuid, rated_fro
 /// answers the older ones: approved, and - where `returns_one` - the newest of
 /// those sent back instead. `filing` says how the person files them (see
 /// [`LATE_REPORTER`]). Returns how many days were reported.
-async fn seed_reports(pool: &PgPool, user_id: Uuid, reviewer: Reviewer, today: chrono::NaiveDate, returns_one: bool, filing: Filing) -> Result<usize> {
+async fn seed_reports(pool: &PgPool, user_id: Uuid, reviewer: Reviewer, today: Date, returns_one: bool, filing: Filing) -> Result<usize> {
     // Days of work only: a day of leave asks for no report (ADR 0024).
-    let mut dates: Vec<chrono::NaiveDate> =
+    let mut dates: Vec<Date> =
         sqlx::query_scalar("SELECT date FROM workdays WHERE user_id = $1 AND date >= $2 AND ended_at IS NOT NULL AND kind = 'work' ORDER BY date")
             .bind(user_id)
-            .bind(today - Duration::days(REPORTED_DAYS))
+            .bind(today - Days(REPORTED_DAYS))
             .fetch_all(pool)
             .await?;
     if filing == Filing::ForgetsOne && dates.len() > 2 {
@@ -1222,7 +1216,7 @@ async fn seed_reports(pool: &PgPool, user_id: Uuid, reviewer: Reviewer, today: c
         let submitted = reports::submit(&mut tx, user_id, *date)
             .await
             .map_err(|error| anyhow::anyhow!("failed to report {date}: {error}"))?;
-        if (today - *date).num_days() > WAITING_DAYS {
+        if today.days_since(*date) > WAITING_DAYS {
             answered.push(submitted.report.id);
         }
     }
@@ -1238,7 +1232,7 @@ async fn seed_reports(pool: &PgPool, user_id: Uuid, reviewer: Reviewer, today: c
     .execute(&mut *tx)
     .await?;
     if filing == Filing::LateTwice {
-        let late: Vec<chrono::NaiveDate> = dates.iter().take(2).copied().collect();
+        let late: Vec<Date> = dates.iter().take(2).copied().collect();
         sqlx::query(
             "UPDATE reports r SET submitted_at = coalesce((
                  SELECT n.started_at FROM workdays n
@@ -1286,11 +1280,11 @@ enum Filing {
 /// the team rests on the holiday and works the transferred Saturday. Before
 /// 0.28 the two were decided apart, and the timesheet drew every person as
 /// owing a Saturday nobody had been told to work.
-fn demo_calendar(now: DateTime<Utc>) -> Vec<(chrono::NaiveDate, CalendarDayKind, &'static str)> {
-    let today = now.date_naive();
+fn demo_calendar(now: Moment) -> Vec<(Date, CalendarDayKind, &'static str)> {
+    let today = now.date();
     HOLIDAY_WEEKS_AGO
         .iter()
-        .map(|&(weeks_ago, kind, note)| (weekday_near(today - Duration::weeks(weeks_ago), kind), kind, note))
+        .map(|&(weeks_ago, kind, note)| (weekday_near(today - Days::weeks(weeks_ago), kind), kind, note))
         .collect()
 }
 
@@ -1301,15 +1295,15 @@ fn demo_calendar(now: DateTime<Utc>) -> Vec<(chrono::NaiveDate, CalendarDayKind,
 /// on a Saturday. Without this the demo's calendar would be seeded on whatever
 /// weekday the install happened to fall on, and a third of the time it would
 /// change no number on any screen.
-fn weekday_near(date: chrono::NaiveDate, kind: CalendarDayKind) -> chrono::NaiveDate {
+fn weekday_near(date: Date, kind: CalendarDayKind) -> Date {
     let wants_weekend = kind == CalendarDayKind::WorkingWeekend;
     let mut date = date;
     for _ in 0..7 {
-        let weekend = matches!(date.weekday(), Weekday::Sat | Weekday::Sun);
-        if weekend == wants_weekend && (!wants_weekend || date.weekday() == Weekday::Sat) {
+        let weekend = date.is_weekend();
+        if weekend == wants_weekend && (!wants_weekend || date.weekday() == Weekday::Saturday) {
             return date;
         }
-        date += Duration::days(1);
+        date += Days(1);
     }
     date
 }
@@ -1372,13 +1366,13 @@ const STALE_HISTORY_DAYS: i64 = 2;
 /// that stopped working a fortnight ago. Every row reads "no days recorded for
 /// 16 days", which is a truthful description of the data and a false one of
 /// the product.
-pub async fn history_is_stale(pool: &PgPool, now: DateTime<Utc>) -> Result<bool, sqlx::Error> {
-    let newest: Option<chrono::NaiveDate> = sqlx::query_scalar("SELECT max(date) FROM workdays").fetch_one(pool).await?;
+pub async fn history_is_stale(pool: &PgPool, now: Moment) -> Result<bool, sqlx::Error> {
+    let newest: Option<Date> = sqlx::query_scalar("SELECT max(date) FROM workdays").fetch_one(pool).await?;
     // No days at all is not staleness - it is a demo mid-seed, or one whose
     // days somebody removed on purpose. Regenerating there would be this
     // function inventing a reason.
     let Some(newest) = newest else { return Ok(false) };
-    Ok((now.date_naive() - newest).num_days() > STALE_HISTORY_DAYS)
+    Ok(now.date().days_since(newest) > STALE_HISTORY_DAYS)
 }
 
 /// Why a demo is about to be generated again.
@@ -1401,7 +1395,7 @@ pub enum Regenerate {
 /// patched in field by field (`ensure_pulses`, `ensure_calendar`) and the
 /// notes would have been the third patch; instead the stand is born again on
 /// every upgrade, and a milestone that adds to the seed adds nothing here.
-pub async fn regeneration_due(pool: &PgPool, now: DateTime<Utc>) -> Result<Option<Regenerate>, sqlx::Error> {
+pub async fn regeneration_due(pool: &PgPool, now: Moment) -> Result<Option<Regenerate>, sqlx::Error> {
     let seeded_by: Option<String> = sqlx::query_scalar("SELECT demo_seeded_by FROM settings WHERE singleton")
         .fetch_one(pool)
         .await?;
@@ -1436,7 +1430,7 @@ pub async fn regeneration_due(pool: &PgPool, now: DateTime<Utc>) -> Result<Optio
 ///
 /// Refuses anything that is not already a demo, so a mistaken `KASL_DEMO` on a
 /// real installation cannot reach this.
-pub async fn reseed(pool: &PgPool, now: DateTime<Utc>) -> Result<Seeded> {
+pub async fn reseed(pool: &PgPool, now: Moment) -> Result<Seeded> {
     if !matches!(status(pool).await?, Status::Demo) {
         bail!("only a demo installation is regenerated; this one is not one");
     }
@@ -1537,15 +1531,15 @@ pub fn keep_pulses_fresh(pool: PgPool) {
 /// Deterministic: the same person on the same date produces the same days.
 /// `index` seeds the generator so people do not share a stream and reordering
 /// the team table does not reshape everyone's history.
-fn days_for(person: &Person, pattern: Pattern, index: u64, now: DateTime<Utc>) -> Vec<AgentDay> {
+fn days_for(person: &Person, pattern: Pattern, index: u64, now: Moment) -> Vec<AgentDay> {
     if pattern == Pattern::Never {
         return Vec::new();
     }
 
     let mut rng = Rng::new(index);
-    let now_local = now.with_timezone(&person.offset()).naive_local();
-    let today = now_local.date();
-    let first = today - Duration::weeks(WEEKS);
+    let now_local = now.local(person.offset());
+    let today = Date::from(now_local.date());
+    let first = today - Days::weeks(WEEKS);
     let pool = task_pool(person.department.unwrap_or("Support"));
 
     // Tasks not yet finished, carried into the next day the way kasl carries
@@ -1555,13 +1549,13 @@ fn days_for(person: &Person, pattern: Pattern, index: u64, now: DateTime<Utc>) -
     let mut days = Vec::new();
 
     // Wednesday to Friday of the week before last; see [`ON_LEAVE`].
-    let this_monday = today - Duration::days(i64::from(today.weekday().num_days_from_monday()));
-    let leave = (this_monday - Duration::days(12))..=(this_monday - Duration::days(10));
+    let this_monday = today.monday();
+    let leave = (this_monday - Days(12))..=(this_monday - Days(10));
     let calendar = demo_calendar(now);
-    let marked = |date: chrono::NaiveDate, wanted: CalendarDayKind| calendar.iter().any(|&(on, kind, _)| on == date && kind == wanted);
+    let marked = |date: Date, wanted: CalendarDayKind| calendar.iter().any(|&(on, kind, _)| on == date && kind == wanted);
 
-    for offset in 0..(today - first).num_days() {
-        let date = first + Duration::days(offset);
+    for offset in 0..today.days_since(first) {
+        let date = first + Days(offset);
 
         // Nobody works the holiday, and everybody works the Saturday the
         // calendar moved into the week.
@@ -1575,8 +1569,8 @@ fn days_for(person: &Person, pattern: Pattern, index: u64, now: DateTime<Utc>) -
                 date,
                 // Filed the way a day off is: at the hour the day would have
                 // started, with no hours on it.
-                start: date.and_time(minutes(9 * 60)),
-                end: Some(date.and_time(minutes(9 * 60))),
+                start: date.midnight() + minutes(9 * 60),
+                end: Some(date.midnight() + minutes(9 * 60)),
                 pauses: Vec::new(),
                 tasks: Vec::new(),
                 kind: WorkdayKind::Vacation,
@@ -1584,10 +1578,10 @@ fn days_for(person: &Person, pattern: Pattern, index: u64, now: DateTime<Utc>) -
             continue;
         }
 
-        if matches!(date.weekday(), Weekday::Sat | Weekday::Sun) && !working_weekend {
+        if date.is_weekend() && !working_weekend {
             continue;
         }
-        if pattern == Pattern::Silent && date >= today - Duration::days(7) {
+        if pattern == Pattern::Silent && date >= today - Days(7) {
             continue;
         }
 
@@ -1607,8 +1601,8 @@ fn days_for(person: &Person, pattern: Pattern, index: u64, now: DateTime<Utc>) -
                     // A day off still has a date and a shape: the agent files
                     // it at the hour the day would have started, with no
                     // hours on it.
-                    start: date.and_time(minutes(9 * 60)),
-                    end: Some(date.and_time(minutes(9 * 60))),
+                    start: date.midnight() + minutes(9 * 60),
+                    end: Some(date.midnight() + minutes(9 * 60)),
                     pauses: Vec::new(),
                     tasks: Vec::new(),
                     kind: WorkdayKind::Sick,
@@ -1617,7 +1611,7 @@ fn days_for(person: &Person, pattern: Pattern, index: u64, now: DateTime<Utc>) -
             continue;
         }
 
-        let week = ((date - first).num_days() / 7) as f64;
+        let week = (date.days_since(first) / 7) as f64;
         let (start_minute, span_minutes) = match pattern {
             // Up to thirteen and a half hours at the top of the range, so the
             // worst days clear the 1.5x overwork bar (twelve hours against the
@@ -1631,8 +1625,8 @@ fn days_for(person: &Person, pattern: Pattern, index: u64, now: DateTime<Utc>) -
             Pattern::PartTime => (rng.range(10 * 60, 10 * 60 + 30), rng.range(4 * 60 + 40, 5 * 60 + 10)),
             _ => (rng.range(8 * 60 + 45, 9 * 60 + 30), rng.range(7 * 60 + 45, 8 * 60 + 45)),
         };
-        let start = date.and_time(minutes(start_minute));
-        let end = start + Duration::minutes(span_minutes);
+        let start = date.midnight() + minutes(start_minute);
+        let end = start + SignedDuration::from_mins(span_minutes);
 
         let pauses = pauses_for(&mut rng, pattern, start, span_minutes);
         let tasks = tasks_for(&mut rng, pool, &mut carried, &mut next_task_id, end);
@@ -1676,14 +1670,14 @@ fn days_for(person: &Person, pattern: Pattern, index: u64, now: DateTime<Utc>) -
         // Started three hours ago, or at midnight if the day is younger than
         // that: an open day's start cannot lie on yesterday's date, which has
         // its own row.
-        let start = (now_local - Duration::hours(3)).max(today.and_time(NaiveTime::MIN));
-        let elapsed = (now_local - start).num_minutes();
+        let start = (now_local - SignedDuration::from_hours(3)).max(today.midnight());
+        let elapsed = now_local.duration_since(start).as_mins();
         let mut pauses = Vec::new();
         if elapsed > 90 {
-            let pause_start = start + Duration::minutes(elapsed / 2);
+            let pause_start = start + SignedDuration::from_mins(elapsed / 2);
             pauses.push(AgentPause {
                 start: pause_start,
-                end: Some(pause_start + Duration::minutes(11)),
+                end: Some(pause_start + SignedDuration::from_mins(11)),
                 duration_seconds: Some(11 * 60),
                 manual: false,
                 reason: None,
@@ -1700,7 +1694,7 @@ fn days_for(person: &Person, pattern: Pattern, index: u64, now: DateTime<Utc>) -
             tasks: vec![AgentTask {
                 agent_task_id: next_task_id,
                 agent_group_id: group,
-                recorded_at: now_local - Duration::minutes(elapsed.min(20)),
+                recorded_at: now_local - SignedDuration::from_mins(elapsed.min(20)),
                 name: name.to_string(),
                 comment: None,
                 completeness: 40,
@@ -1717,7 +1711,7 @@ fn days_for(person: &Person, pattern: Pattern, index: u64, now: DateTime<Utc>) -
 /// half hour of its slot and lasts under half an hour. Lunch sits near the
 /// middle of the day; whether it is a detected absence or a break the person
 /// entered depends on the pattern.
-fn pauses_for(rng: &mut Rng, pattern: Pattern, start: NaiveDateTime, span_minutes: i64) -> Vec<AgentPause> {
+fn pauses_for(rng: &mut Rng, pattern: Pattern, start: LocalTime, span_minutes: i64) -> Vec<AgentPause> {
     let manual = pattern == Pattern::Breaks;
     let hours = span_minutes / 60;
     let mut pauses = Vec::new();
@@ -1727,7 +1721,7 @@ fn pauses_for(rng: &mut Rng, pattern: Pattern, start: NaiveDateTime, span_minute
     // stopped, and a forty-minute lunch would then have run past the end of
     // the day it was inside.
     let lunch_hour = (hours / 2).clamp(1, 4);
-    let lunch = start + Duration::hours(lunch_hour) + Duration::minutes(rng.range(0, 15));
+    let lunch = start + SignedDuration::from_hours(lunch_hour) + SignedDuration::from_mins(rng.range(0, 15));
     pauses.push(pause(lunch, rng.range(28, 40), manual, manual.then_some("Lunch")));
 
     let idle_count = match pattern {
@@ -1741,7 +1735,7 @@ fn pauses_for(rng: &mut Rng, pattern: Pattern, start: NaiveDateTime, span_minute
             break;
         }
         let slot = slots.remove(rng.range(0, slots.len() as i64 - 1) as usize);
-        let at = start + Duration::hours(slot) + Duration::minutes(rng.range(0, 30));
+        let at = start + SignedDuration::from_hours(slot) + SignedDuration::from_mins(rng.range(0, 30));
         let reason = manual.then(|| *rng.pick(&BREAK_REASONS[1..]));
         pauses.push(pause(at, rng.range(5, 25), manual, reason));
     }
@@ -1750,10 +1744,10 @@ fn pauses_for(rng: &mut Rng, pattern: Pattern, start: NaiveDateTime, span_minute
     pauses
 }
 
-fn pause(start: NaiveDateTime, minutes: i64, manual: bool, reason: Option<&str>) -> AgentPause {
+fn pause(start: LocalTime, minutes: i64, manual: bool, reason: Option<&str>) -> AgentPause {
     AgentPause {
         start,
-        end: Some(start + Duration::minutes(minutes)),
+        end: Some(start + SignedDuration::from_mins(minutes)),
         duration_seconds: Some((minutes * 60) as i32),
         manual,
         reason: reason.map(str::to_string),
@@ -1765,7 +1759,7 @@ fn pause(start: NaiveDateTime, minutes: i64, manual: bool, reason: Option<&str>)
 /// About half the time a task continues from the day before, so the history
 /// shows work carried across days the way kasl records it; the rest are new.
 /// Unfinished ones are carried forward, two at most.
-fn tasks_for(rng: &mut Rng, pool: &[&'static str], carried: &mut Vec<(i32, &'static str, i16)>, next_id: &mut i32, end: NaiveDateTime) -> Vec<AgentTask> {
+fn tasks_for(rng: &mut Rng, pool: &[&'static str], carried: &mut Vec<(i32, &'static str, i16)>, next_id: &mut i32, end: LocalTime) -> Vec<AgentTask> {
     let count = rng.range(2, 4);
     let mut tasks = Vec::new();
     let mut still_open = Vec::new();
@@ -1785,7 +1779,7 @@ fn tasks_for(rng: &mut Rng, pool: &[&'static str], carried: &mut Vec<(i32, &'sta
         tasks.push(AgentTask {
             agent_task_id: id,
             agent_group_id: group,
-            recorded_at: end - Duration::minutes(rng.range(2, 15)),
+            recorded_at: end - SignedDuration::from_mins(rng.range(2, 15)),
             name: name.to_string(),
             comment: None,
             completeness,
@@ -1799,8 +1793,8 @@ fn tasks_for(rng: &mut Rng, pool: &[&'static str], carried: &mut Vec<(i32, &'sta
     tasks
 }
 
-fn minutes(since_midnight: i64) -> NaiveTime {
-    NaiveTime::from_num_seconds_from_midnight_opt((since_midnight * 60) as u32, 0).expect("a minute of the day")
+fn minutes(since_midnight: i64) -> SignedDuration {
+    SignedDuration::from_mins(since_midnight)
 }
 
 /// A small deterministic generator (xorshift64*).
@@ -1868,7 +1862,7 @@ pub async fn accounts(State(state): State<AppState>) -> Result<impl IntoResponse
 mod tests {
     use super::*;
 
-    fn at(date: &str, time: &str) -> DateTime<Utc> {
+    fn at(date: &str, time: &str) -> Moment {
         format!("{date}T{time}Z").parse().expect("a test timestamp")
     }
 
@@ -1930,7 +1924,7 @@ mod tests {
         // falls somewhere else against the eight weeks on each of them.
         let mut now = at("2026-12-11", "10:00:00");
         for _ in 0..366 {
-            let today = now.date_naive();
+            let today = now.date();
             let books = PayBooks::of(today);
             let mut closed = period::open_periods(books.kind, books.from, books.from, books.closed_through);
             assert!(closed.len() >= 2, "{today}: {closed:?}");
@@ -1945,7 +1939,7 @@ mod tests {
                 }
             }
             assert!(closed.is_empty(), "{today}: nobody has a day in {closed:?}");
-            now += Duration::days(1);
+            now = now + Days(1);
         }
     }
 
@@ -1987,7 +1981,7 @@ mod tests {
         let now = at("2026-08-29", "10:00:00");
         let person = person(Pattern::Steady);
         let days = days_for(person, Pattern::Steady, 4, now);
-        let today = now.with_timezone(&person.offset()).date_naive();
+        let today = Date::from(now.local(person.offset()).date());
         let calendar = demo_calendar(now);
         let on = |wanted: CalendarDayKind| calendar.iter().find(|(_, kind, _)| *kind == wanted).map(|(date, _, _)| *date).unwrap();
 
@@ -2002,7 +1996,7 @@ mod tests {
 
         for day in &days {
             assert!(day.date < today, "{} is not in the past", day.date);
-            let weekend = matches!(day.date.weekday(), Weekday::Sat | Weekday::Sun);
+            let weekend = day.date.is_weekend();
             assert!(!weekend || day.date == on(CalendarDayKind::WorkingWeekend), "{} is a weekend", day.date);
             assert!(day.end.is_some(), "every past day is closed");
             let end = day.end.unwrap();
@@ -2020,10 +2014,10 @@ mod tests {
         let now = at("2026-08-29", "14:00:00");
         let person = person(Pattern::Open);
         let days = days_for(person, Pattern::Open, 7, now);
-        let today = now.with_timezone(&person.offset()).date_naive();
+        let today = Date::from(now.local(person.offset()).date());
         let open = days.iter().find(|day| day.end.is_none()).expect("one day is open");
         assert_eq!(open.date, today);
-        assert!(open.start <= now.with_timezone(&person.offset()).naive_local());
+        assert!(open.start <= now.local(person.offset()));
         assert_eq!(days.iter().filter(|day| day.end.is_none()).count(), 1);
     }
 
@@ -2045,11 +2039,7 @@ mod tests {
                 let open = open[0];
                 let last_worked = days.iter().filter(|day| day.kind == WorkdayKind::Work).map(|day| day.date).max();
                 assert_eq!(Some(open.date), last_worked, "seeded on {date} (seed {index})");
-                assert!(
-                    !matches!(open.date.weekday(), Weekday::Sat | Weekday::Sun),
-                    "stranded on a weekend: {}",
-                    open.date
-                );
+                assert!(!open.date.is_weekend(), "stranded on a weekend: {}", open.date);
                 assert!(!open.pauses.is_empty(), "the stranded day keeps its lunch: {}", open.date);
                 assert!(!open.tasks.is_empty(), "the stranded day keeps its tasks: {}", open.date);
                 assert!(open.pauses.iter().all(|pause| pause.end.is_some()), "nobody is on a break on {}", open.date);
@@ -2064,7 +2054,7 @@ mod tests {
         let now = at("2026-08-29", "04:00:00"); // 01:00 at UTC-3
         let days = days_for(person, Pattern::Open, 7, now);
         let open = days.iter().find(|day| day.end.is_none()).unwrap();
-        assert_eq!(open.start, open.date.and_time(NaiveTime::MIN));
+        assert_eq!(open.start, open.date.midnight());
     }
 
     #[test]
@@ -2072,9 +2062,9 @@ mod tests {
         let now = at("2026-08-29", "10:00:00");
         let person = person(Pattern::Silent);
         let days = days_for(person, Pattern::Silent, 9, now);
-        let today = now.with_timezone(&person.offset()).date_naive();
+        let today = Date::from(now.local(person.offset()).date());
         assert!(!days.is_empty());
-        assert!(days.iter().all(|day| day.date < today - Duration::days(7)), "nothing in the last week");
+        assert!(days.iter().all(|day| day.date < today - Days(7)), "nothing in the last week");
     }
 
     #[test]
@@ -2087,7 +2077,7 @@ mod tests {
         // the first five would drag the average and fail a fade that is
         // happening exactly as intended.
         let worked: Vec<&AgentDay> = days.iter().filter(|day| day.kind == WorkdayKind::Work).collect();
-        let span = |day: &&AgentDay| (day.end.unwrap() - day.start).num_minutes();
+        let span = |day: &&AgentDay| day.end.unwrap().duration_since(day.start).as_mins();
         let first_week: Vec<i64> = worked.iter().take(5).map(span).collect();
         let last_week: Vec<i64> = worked.iter().rev().take(5).map(span).collect();
         let average = |week: &[i64]| week.iter().sum::<i64>() / week.len() as i64;

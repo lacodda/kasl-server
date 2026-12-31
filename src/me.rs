@@ -21,12 +21,12 @@
 //! screen that draws nothing there would tell the employee they worked without
 //! a break - the reassuring reading, and the false one (ADR 0011).
 
+use crate::time::{Date, Moment};
 use axum::{
     Json,
     extract::{Query, State},
     response::IntoResponse,
 };
-use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -53,8 +53,8 @@ pub const MAX_RANGE_DAYS: i64 = 400;
 /// hand expects.
 #[derive(Debug, Deserialize)]
 pub struct Range {
-    pub from: NaiveDate,
-    pub to: NaiveDate,
+    pub from: Date,
+    pub to: Date,
 }
 
 /// One day, with everything stored under it.
@@ -64,13 +64,13 @@ pub struct Range {
 /// vocabularies for one day.
 #[derive(Debug, Serialize)]
 pub struct Day {
-    pub date: NaiveDate,
+    pub date: Date,
     /// What kind of day it was, as the agent reported it: worked, or away.
     /// A day the agent said nothing about is `work` (ADR 0017).
     pub kind: WorkdayKind,
-    pub started_at: DateTime<Utc>,
+    pub started_at: Moment,
     /// Absent while the day is still open on the agent.
-    pub ended_at: Option<DateTime<Utc>>,
+    pub ended_at: Option<Moment>,
     /// Seconds between start and end, minus what was paused. `None` for a day
     /// that has not ended: a half-finished day has no total, and reporting the
     /// hours so far as the day's figure would make an open day look short.
@@ -94,8 +94,8 @@ pub struct Day {
 #[derive(Debug, Serialize, sqlx::FromRow)]
 pub struct Pause {
     pub id: Uuid,
-    pub started_at: DateTime<Utc>,
-    pub ended_at: Option<DateTime<Utc>>,
+    pub started_at: Moment,
+    pub ended_at: Option<Moment>,
     pub duration_seconds: Option<i32>,
     /// A break the employee entered by hand, as opposed to detected idleness.
     pub manual: bool,
@@ -109,14 +109,14 @@ pub struct Task {
     pub name: String,
     pub comment: Option<String>,
     pub completeness: i16,
-    pub recorded_at: DateTime<Utc>,
+    pub recorded_at: Moment,
 }
 
 /// The answer: the days, and what the installation's policy left out of them.
 #[derive(Debug, Serialize)]
 pub struct Days {
-    pub from: NaiveDate,
-    pub to: NaiveDate,
+    pub from: Date,
+    pub to: Date,
     pub days: Vec<Day>,
     /// The level in force now. Not necessarily the one these days were stored
     /// under - narrowing does not rewrite history (ADR 0011) - which is why
@@ -182,7 +182,7 @@ pub async fn days_for(pool: &PgPool, user_id: Uuid, range: &Range) -> Result<Day
 
     // The dates already stored as leave. Read from the days in hand rather
     // than queried again - they are the same rows.
-    let away: Vec<NaiveDate> = days.iter().filter(|day| !day.kind.owes_the_norm()).map(|day| day.date).collect();
+    let away: Vec<Date> = days.iter().filter(|day| !day.kind.owes_the_norm()).map(|day| day.date).collect();
 
     for day in &mut days {
         day.norm_seconds = if day.kind.owes_the_norm() { norm.seconds_on(&calendar, day.date) } else { 0 };
@@ -231,7 +231,7 @@ pub fn validate_range(range: &Range) -> Result<(), ApiError> {
         return Err(ApiError::bad_request("`to` is before `from`"));
     }
     // Inclusive on both ends, so a single day is a span of zero.
-    let span = (range.to - range.from).num_days() + 1;
+    let span = range.to.days_since(range.from) + 1;
     if span > MAX_RANGE_DAYS {
         return Err(ApiError::bad_request(format!(
             "a range covers at most {MAX_RANGE_DAYS} days, this one covers {span}"
@@ -285,7 +285,7 @@ async fn load_days(pool: &PgPool, user_id: Uuid, range: &Range) -> Result<Vec<Da
     // Tasks hang off the user and a date, not off the workday: kasl carries the
     // same task across days, and a task can be logged on a date whose workday
     // never arrived.
-    let tasks: Vec<(NaiveDate, Task)> = sqlx::query_as::<_, TaskRow>(
+    let tasks: Vec<(Date, Task)> = sqlx::query_as::<_, TaskRow>(
         r#"
         SELECT date, id, name, comment, completeness, recorded_at
         FROM tasks
@@ -309,16 +309,16 @@ async fn load_days(pool: &PgPool, user_id: Uuid, range: &Range) -> Result<Vec<Da
 #[derive(Debug, sqlx::FromRow)]
 struct WorkdayRow {
     id: Uuid,
-    date: NaiveDate,
+    date: Date,
     kind: WorkdayKind,
-    started_at: DateTime<Utc>,
-    ended_at: Option<DateTime<Utc>>,
+    started_at: Moment,
+    ended_at: Option<Moment>,
     paused_count: Option<i32>,
     paused_seconds: Option<i32>,
 }
 
 impl WorkdayRow {
-    fn into_day(self, pauses: &[(Uuid, Pause)], tasks: &[(NaiveDate, Task)]) -> Day {
+    fn into_day(self, pauses: &[(Uuid, Pause)], tasks: &[(Date, Task)]) -> Day {
         let own_pauses: Vec<Pause> = pauses.iter().filter(|(id, _)| *id == self.id).map(|(_, pause)| pause.clone_row()).collect();
         let own_tasks: Vec<Task> = tasks.iter().filter(|(date, _)| *date == self.date).map(|(_, task)| task.clone_row()).collect();
 
@@ -334,7 +334,7 @@ impl WorkdayRow {
             (own_pauses.len() as i64, seconds)
         };
 
-        let worked_seconds = self.ended_at.map(|ended| ((ended - self.started_at).num_seconds() - paused_seconds).max(0));
+        let worked_seconds = self.ended_at.map(|ended| ((ended - self.started_at).as_secs() - paused_seconds).max(0));
 
         Day {
             date: self.date,
@@ -360,8 +360,8 @@ impl WorkdayRow {
 struct PauseRow {
     workday_id: Uuid,
     id: Uuid,
-    started_at: DateTime<Utc>,
-    ended_at: Option<DateTime<Utc>>,
+    started_at: Moment,
+    ended_at: Option<Moment>,
     duration_seconds: Option<i32>,
     manual: bool,
     reason: Option<String>,
@@ -399,16 +399,16 @@ impl Pause {
 /// A task with the date it belongs to, for grouping.
 #[derive(Debug, sqlx::FromRow)]
 struct TaskRow {
-    date: NaiveDate,
+    date: Date,
     id: Uuid,
     name: String,
     comment: Option<String>,
     completeness: i16,
-    recorded_at: DateTime<Utc>,
+    recorded_at: Moment,
 }
 
 impl TaskRow {
-    fn split(self) -> (NaiveDate, Task) {
+    fn split(self) -> (Date, Task) {
         (
             self.date,
             Task {
@@ -465,7 +465,7 @@ mod tests {
         // The boundary itself, on both sides: an off-by-one here either
         // refuses a legitimate year or lifts the cap the test claims to guard.
         let widest = range("2026-01-01", "2027-02-04");
-        assert_eq!((widest.to - widest.from).num_days() + 1, MAX_RANGE_DAYS);
+        assert_eq!(widest.to.days_since(widest.from) + 1, MAX_RANGE_DAYS);
         assert!(validate_range(&widest).is_ok(), "exactly {MAX_RANGE_DAYS} days is allowed");
 
         let too_wide = range("2026-01-01", "2027-02-05");

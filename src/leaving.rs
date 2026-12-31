@@ -15,7 +15,7 @@
 
 use std::collections::HashSet;
 
-use chrono::{DateTime, NaiveDate, TimeDelta, Utc};
+use crate::time::{Date, Moment, SignedDuration};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -34,7 +34,7 @@ use crate::{
 const INTERVAL: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 
 /// How far the last place on Earth is behind UTC.
-const LAST_PLACE_BEHIND: TimeDelta = TimeDelta::hours(12);
+const LAST_PLACE_BEHIND: SignedDuration = SignedDuration::from_hours(12);
 
 /// The latest date that has begun everywhere.
 ///
@@ -43,8 +43,8 @@ const LAST_PLACE_BEHIND: TimeDelta = TimeDelta::hours(12);
 /// of it would be locked out in the evening of their last day, with that day's
 /// hours still to be sent - and refused, because the account is off. By the
 /// time a date has begun everywhere, the one before it is over everywhere.
-pub fn begun_everywhere(now: DateTime<Utc>) -> NaiveDate {
-    (now - LAST_PLACE_BEHIND).date_naive()
+pub fn begun_everywhere(now: Moment) -> Date {
+    (now - LAST_PLACE_BEHIND).date()
 }
 
 /// A leaving whose date has come, not yet acted on.
@@ -65,7 +65,7 @@ pub struct Closed {
 }
 
 /// Switches off every account whose leaving, recorded ahead, has come.
-pub async fn close_accounts(pool: &PgPool, now: DateTime<Utc>) -> Result<Closed, ApiError> {
+pub async fn close_accounts(pool: &PgPool, now: Moment) -> Result<Closed, ApiError> {
     let today = begun_everywhere(now);
     let due: Vec<Due> = sqlx::query_as(
         "SELECT e.id AS version, e.user_id
@@ -86,7 +86,7 @@ pub async fn close_accounts(pool: &PgPool, now: DateTime<Utc>) -> Result<Closed,
 }
 
 /// Carries out one leaving, if it is still the one in force.
-async fn close(pool: &PgPool, due: &Due, today: NaiveDate, closed: &mut Closed) -> Result<(), ApiError> {
+async fn close(pool: &PgPool, due: &Due, today: Date, closed: &mut Closed) -> Result<(), ApiError> {
     let mut tx = pool.begin().await?;
     // The account is held from here to the commit. Recording employment refers
     // to it, so a leaving taken back at this very moment waits, or is read
@@ -156,7 +156,7 @@ pub fn run(pool: PgPool, recorder: std::sync::Arc<Recorder>) {
         let mut said = HashSet::new();
         loop {
             ticker.tick().await;
-            let pass = close_accounts(&pool, Utc::now()).await;
+            let pass = close_accounts(&pool, Moment::now()).await;
             recorder.record_run(Task::AccountClosing, pass.is_ok());
             match pass {
                 Ok(closed) => {

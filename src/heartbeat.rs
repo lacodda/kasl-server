@@ -25,8 +25,8 @@
 //!   governs them. A live feed of what someone is doing this minute is a
 //!   different product from a time tracker, and this one is not it (ADR 0014).
 
+use crate::time::{Moment, SignedDuration};
 use axum::{Json, extract::State, http::StatusCode, response::IntoResponse};
-use chrono::{DateTime, Duration, FixedOffset, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -81,7 +81,7 @@ pub struct Pulse {
     ///
     /// Sent rather than left to the server so a pulse delayed by a slow link
     /// is not read as a fresher observation than it is.
-    pub at: DateTime<FixedOffset>,
+    pub at: Moment,
 }
 
 /// What the agent is told back.
@@ -112,9 +112,9 @@ pub struct Accepted {
 
 /// Records a pulse.
 pub async fn beat(State(state): State<AppState>, agent: AuthenticatedAgent, Json(pulse): Json<Pulse>) -> Result<impl IntoResponse, ApiError> {
-    let now = Utc::now();
-    let at = pulse.at.with_timezone(&Utc);
-    let skew = (at - now).num_seconds();
+    let now = Moment::now();
+    let at = pulse.at;
+    let skew = (at - now).as_secs();
 
     if skew > MAX_CLOCK_SKEW_SECONDS {
         // Refused rather than clamped. Clamping would store a plausible stamp
@@ -168,11 +168,11 @@ impl LiveStatus {
     ///
     /// The one place the threshold is applied. `received` is the server's own
     /// stamp on purpose - see the module note on clocks.
-    pub fn resolve(state: Option<AgentState>, received: Option<DateTime<Utc>>, now: DateTime<Utc>) -> Self {
+    pub fn resolve(state: Option<AgentState>, received: Option<Moment>, now: Moment) -> Self {
         let (Some(state), Some(received)) = (state, received) else {
             return Self::Unknown;
         };
-        if now - received > Duration::seconds(STALE_AFTER_SECONDS) {
+        if now - received > SignedDuration::from_secs(STALE_AFTER_SECONDS) {
             return Self::Offline;
         }
         match state {
@@ -203,7 +203,7 @@ pub struct Live {
 pub async fn load(pool: &PgPool, visible_users: &str, is_admin: bool, reader: Uuid) -> Result<Vec<Live>, ApiError> {
     // `AssertSqlSafe` because the only interpolation is `visible_users`, a
     // constant in `admin`; every value from the request is bound.
-    let rows: Vec<(Uuid, Option<AgentState>, Option<DateTime<Utc>>)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+    let rows: Vec<(Uuid, Option<AgentState>, Option<Moment>)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT u.id, h.heartbeat_state, h.heartbeat_received_at
          FROM users u
          LEFT JOIN LATERAL (
@@ -226,13 +226,13 @@ pub async fn load(pool: &PgPool, visible_users: &str, is_admin: bool, reader: Uu
 
     // The threshold is applied here rather than in SQL so `resolve` is the
     // single definition of "offline" that the unit tests can reach.
-    let now = Utc::now();
+    let now = Moment::now();
     Ok(rows
         .into_iter()
         .map(|(user_id, state, received)| Live {
             user_id,
             status: LiveStatus::resolve(state, received, now),
-            since_received: received.map(|received| (now - received).num_seconds().max(0)),
+            since_received: received.map(|received| (now - received).as_secs().max(0)),
         })
         .collect())
 }
@@ -241,8 +241,8 @@ pub async fn load(pool: &PgPool, visible_users: &str, is_admin: bool, reader: Uu
 mod tests {
     use super::*;
 
-    fn seconds_ago(now: DateTime<Utc>, seconds: i64) -> Option<DateTime<Utc>> {
-        Some(now - Duration::seconds(seconds))
+    fn seconds_ago(now: Moment, seconds: i64) -> Option<Moment> {
+        Some(now - SignedDuration::from_secs(seconds))
     }
 
     #[test]
@@ -267,7 +267,7 @@ mod tests {
 
     #[test]
     fn a_fresh_pulse_is_shown_as_claimed() {
-        let now = Utc::now();
+        let now = Moment::now();
         for (state, expected) in [
             (AgentState::Working, LiveStatus::Working),
             (AgentState::Paused, LiveStatus::Paused),
@@ -281,7 +281,7 @@ mod tests {
     fn a_pulse_survives_two_missed_intervals() {
         // The reason the threshold is three intervals and not one: a laptop
         // lid or a slow link must not paint someone who is working as gone.
-        let now = Utc::now();
+        let now = Moment::now();
         let two_missed = INTERVAL_SECONDS * 2 + 5;
         assert_eq!(
             LiveStatus::resolve(Some(AgentState::Working), seconds_ago(now, two_missed), now),
@@ -294,7 +294,7 @@ mod tests {
         // The defect this guards: showing the last claim forever. An agent
         // killed mid-day would leave "working" on the dashboard indefinitely,
         // which is worse than no status at all - it is a wrong one.
-        let now = Utc::now();
+        let now = Moment::now();
         let stale = seconds_ago(now, STALE_AFTER_SECONDS + 1);
         for state in [AgentState::Working, AgentState::Paused, AgentState::Idle] {
             assert_eq!(LiveStatus::resolve(Some(state), stale, now), LiveStatus::Offline);
@@ -307,7 +307,7 @@ mod tests {
         // day" are different facts, and only one of them is evidence about
         // the person. Collapsing them would tell a manager that everyone
         // running an older kasl has stopped working.
-        let now = Utc::now();
+        let now = Moment::now();
         assert_eq!(LiveStatus::resolve(None, None, now), LiveStatus::Unknown);
         // A state without a receipt cannot be aged, so it is not believable
         // either - this pairing should be impossible in the schema, and if it

@@ -19,13 +19,13 @@
 //!   stores bare wall-clock text; sending that as-is would make one team's
 //!   hours incomparable across time zones. See ADR 0003.
 
+use crate::time::{Date, Moment, SignedDuration};
 use axum::{
     Json,
     extract::{Path, State},
     http::StatusCode,
     response::IntoResponse,
 };
-use chrono::{DateTime, FixedOffset, NaiveDate, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
@@ -46,7 +46,7 @@ use crate::{
 /// agent back from a fortnight offline sends a fortnight of them at once. The
 /// channel should hear about yesterday evening, not receive ten messages
 /// about days everybody has long since forgotten.
-const CLOSED_DAY_IS_NEWS_FOR: TimeDelta = TimeDelta::hours(24);
+const CLOSED_DAY_IS_NEWS_FOR: SignedDuration = SignedDuration::from_hours(24);
 
 /// One day as the agent recorded it.
 #[derive(Debug, Deserialize)]
@@ -54,12 +54,12 @@ pub struct DayUpload {
     /// The employee's local calendar date, `YYYY-MM-DD`. Sent explicitly
     /// rather than derived from `started_at`: which day work belongs to is the
     /// agent's call, and near midnight the two disagree.
-    pub date: NaiveDate,
+    pub date: Date,
     /// When the day started, with the agent's UTC offset.
-    pub started_at: DateTime<FixedOffset>,
+    pub started_at: Moment,
     /// When it ended; absent while the day is still open.
     #[serde(default)]
-    pub ended_at: Option<DateTime<FixedOffset>>,
+    pub ended_at: Option<Moment>,
     #[serde(default)]
     pub pauses: Vec<PauseUpload>,
     #[serde(default)]
@@ -88,9 +88,9 @@ pub struct DayUpload {
 
 #[derive(Debug, Deserialize)]
 pub struct PauseUpload {
-    pub started_at: DateTime<FixedOffset>,
+    pub started_at: Moment,
     #[serde(default)]
-    pub ended_at: Option<DateTime<FixedOffset>>,
+    pub ended_at: Option<Moment>,
     /// Seconds. The agent merges neighbouring pauses before sending, so this
     /// is not always `ended_at - started_at` and is taken as given.
     #[serde(default)]
@@ -112,7 +112,7 @@ pub struct TaskUpload {
     /// started today.
     #[serde(default)]
     pub agent_group_id: Option<i32>,
-    pub recorded_at: DateTime<FixedOffset>,
+    pub recorded_at: Moment,
     pub name: String,
     #[serde(default)]
     pub comment: Option<String>,
@@ -124,7 +124,7 @@ pub struct TaskUpload {
 #[derive(Debug, Serialize)]
 pub struct DayAccepted {
     pub workday_id: Uuid,
-    pub date: NaiveDate,
+    pub date: Date,
     /// Echoed back so an agent can tell a day it marked as leave from one the
     /// server read as ordinary work - a server too old for the field answers
     /// without it.
@@ -171,13 +171,13 @@ pub enum DayResult {
     /// The date is echoed even here: it is how the agent knows which of its
     /// pending days to keep, and a day can be refused before anything else
     /// about it is known to be usable.
-    Rejected { date: NaiveDate, error: String },
+    Rejected { date: Date, error: String },
 }
 
 /// What came of taking a day back.
 #[derive(Debug, Serialize)]
 pub struct DayRemoved {
-    pub date: NaiveDate,
+    pub date: Date,
     /// Whether there was one. False is no failure: a retry after a lost answer
     /// finds the day gone, which is what it asked for.
     pub removed: bool,
@@ -193,7 +193,7 @@ pub struct DayRemoved {
 /// said about the date stays: a report of it reads as one whose day changed, a
 /// manager's note stands until its author withdraws it, and a closed pay
 /// period keeps the figures it froze.
-pub async fn remove_day(State(state): State<AppState>, agent: AuthenticatedAgent, Path(date): Path<NaiveDate>) -> Result<impl IntoResponse, ApiError> {
+pub async fn remove_day(State(state): State<AppState>, agent: AuthenticatedAgent, Path(date): Path<Date>) -> Result<impl IntoResponse, ApiError> {
     let mut tx = state.pool.begin().await?;
     let removed: Option<(Uuid, WorkdayKind)> = sqlx::query_as("DELETE FROM workdays WHERE user_id = $1 AND date = $2 RETURNING id, kind")
         .bind(agent.user_id)
@@ -232,7 +232,7 @@ pub async fn remove_day(State(state): State<AppState>, agent: AuthenticatedAgent
 /// Accepts one day from an authenticated agent.
 pub async fn upload_day(State(state): State<AppState>, agent: AuthenticatedAgent, Json(day): Json<DayUpload>) -> Result<impl IntoResponse, ApiError> {
     let policy = Policy::load(&state.pool).await?;
-    let accepted = store_day(&state.pool, agent, &day, policy, &state.webhooks, Utc::now()).await?;
+    let accepted = store_day(&state.pool, agent, &day, policy, &state.webhooks, Moment::now()).await?;
     Ok((StatusCode::OK, Json(accepted)))
 }
 
@@ -253,7 +253,7 @@ pub async fn upload_batch(State(state): State<AppState>, agent: AuthenticatedAge
     // are one policy, and reading it thirty times would only add ways for the
     // days in one request to disagree with each other.
     let policy = Policy::load(&state.pool).await?;
-    let now = Utc::now();
+    let now = Moment::now();
 
     let mut results = Vec::with_capacity(batch.days.len());
     let mut accepted = 0;
@@ -294,7 +294,7 @@ async fn store_day(
     day: &DayUpload,
     policy: Policy,
     webhooks: &Webhooks,
-    now: DateTime<Utc>,
+    now: Moment,
 ) -> Result<DayAccepted, ApiError> {
     validate(day)?;
 
@@ -338,18 +338,18 @@ async fn store_day(
         0
     };
 
-    if let Some(ended_at) = day.ended_at.map(|at| at.with_timezone(&Utc))
+    if let Some(ended_at) = day.ended_at.map(|at| at)
         && was_closed != Some(true)
         && is_news(day, now)
         && webhooks.anyone_hears(EventKind::DayClosed)
     {
-        let started_at = day.started_at.with_timezone(&Utc);
+        let started_at = day.started_at;
         let closed = DayPayload {
             date: day.date,
             kind: day.kind,
             started_at,
             ended_at,
-            worked_seconds: ((ended_at - started_at).num_seconds() - i64::from(paused_seconds)).max(0),
+            worked_seconds: ((ended_at - started_at).as_secs() - i64::from(paused_seconds)).max(0),
         };
         let person = webhooks::person(&mut tx, agent.user_id).await?;
         webhooks::enqueue(&mut tx, webhooks, &Event::day_closed(workday_id, closed, person, webhooks, now)).await?;
@@ -378,9 +378,9 @@ async fn store_day(
 /// A fortnight of leave is recorded before it begins, as fourteen days with no
 /// length in them, some of them weeks from now. None of them has ended in the
 /// sense a channel waits to hear of.
-fn is_news(day: &DayUpload, now: DateTime<Utc>) -> bool {
+fn is_news(day: &DayUpload, now: Moment) -> bool {
     let Some(ended_at) = day.ended_at else { return false };
-    let since = now - ended_at.with_timezone(&Utc);
+    let since = now - ended_at;
     let nobody_worked = day.kind != WorkdayKind::Work && ended_at == day.started_at;
     since <= CLOSED_DAY_IS_NEWS_FOR && !nobody_worked
 }
@@ -497,7 +497,7 @@ fn pause_totals(pauses: &[PauseUpload]) -> PauseTotals {
                 // duration yet by definition.
                 pause
                     .ended_at
-                    .map(|ended| (ended - pause.started_at).num_seconds().clamp(0, i32::MAX as i64) as i32)
+                    .map(|ended| (ended - pause.started_at).as_secs().clamp(0, i32::MAX as i64) as i32)
                     .unwrap_or(0)
             })
         })
@@ -557,8 +557,8 @@ async fn upsert_workday(tx: &mut Transaction<'_, Postgres>, user_id: Uuid, day: 
     )
     .bind(user_id)
     .bind(day.date)
-    .bind(day.started_at.with_timezone(&Utc))
-    .bind(day.ended_at.map(|at| at.with_timezone(&Utc)))
+    .bind(day.started_at)
+    .bind(day.ended_at.map(|at| at))
     .bind(pause_totals.map(|totals| totals.count))
     .bind(pause_totals.map(|totals| totals.seconds))
     .bind(day.kind)
@@ -582,8 +582,8 @@ async fn replace_pauses(tx: &mut Transaction<'_, Postgres>, workday_id: Uuid, pa
     for pause in pauses {
         sqlx::query("INSERT INTO pauses (workday_id, started_at, ended_at, duration_seconds, manual, reason) VALUES ($1, $2, $3, $4, $5, $6)")
             .bind(workday_id)
-            .bind(pause.started_at.with_timezone(&Utc))
-            .bind(pause.ended_at.map(|at| at.with_timezone(&Utc)))
+            .bind(pause.started_at)
+            .bind(pause.ended_at.map(|at| at))
             .bind(pause.duration_seconds)
             .bind(pause.manual)
             .bind(pause.reason.as_deref())
@@ -599,7 +599,7 @@ async fn replace_pauses(tx: &mut Transaction<'_, Postgres>, workday_id: Uuid, pa
 /// Tasks do carry an agent-side id, so they are matched rather than replaced:
 /// the same task may appear on several days, and wiping by date would take
 /// yesterday's copy with it.
-async fn upsert_tasks(tx: &mut Transaction<'_, Postgres>, user_id: Uuid, date: NaiveDate, tasks: &[TaskUpload]) -> Result<usize, ApiError> {
+async fn upsert_tasks(tx: &mut Transaction<'_, Postgres>, user_id: Uuid, date: Date, tasks: &[TaskUpload]) -> Result<usize, ApiError> {
     for task in tasks {
         sqlx::query(
             "INSERT INTO tasks (user_id, agent_task_id, agent_group_id, date, recorded_at, name, comment, completeness)
@@ -616,7 +616,7 @@ async fn upsert_tasks(tx: &mut Transaction<'_, Postgres>, user_id: Uuid, date: N
         .bind(task.agent_task_id)
         .bind(task.agent_group_id.unwrap_or(task.agent_task_id))
         .bind(date)
-        .bind(task.recorded_at.with_timezone(&Utc))
+        .bind(task.recorded_at)
         .bind(task.name.trim())
         .bind(task.comment.as_deref())
         .bind(task.completeness)
@@ -632,7 +632,7 @@ async fn upsert_tasks(tx: &mut Transaction<'_, Postgres>, user_id: Uuid, date: N
 /// Only reached when the agent marked its list authoritative. Scoped to the
 /// one date on purpose: a task carried across several days keeps its rows on
 /// the others, and an agent backfilling Monday cannot erase Friday.
-async fn delete_missing_tasks(tx: &mut Transaction<'_, Postgres>, user_id: Uuid, date: NaiveDate, tasks: &[TaskUpload]) -> Result<u64, ApiError> {
+async fn delete_missing_tasks(tx: &mut Transaction<'_, Postgres>, user_id: Uuid, date: Date, tasks: &[TaskUpload]) -> Result<u64, ApiError> {
     let kept: Vec<i32> = tasks.iter().map(|task| task.agent_task_id).collect();
 
     let deleted = sqlx::query("DELETE FROM tasks WHERE user_id = $1 AND date = $2 AND agent_task_id <> ALL($3)")
@@ -681,7 +681,7 @@ mod tests {
     #[test]
     fn the_offset_is_preserved_as_an_instant() {
         let day = day_json(serde_json::json!({ "started_at": "2026-08-14T09:00:00-03:00" }));
-        assert_eq!(day.started_at.with_timezone(&Utc).to_rfc3339(), "2026-08-14T12:00:00+00:00");
+        assert_eq!(day.started_at.rfc3339(), "2026-08-14T12:00:00+00:00");
     }
 
     #[test]
@@ -759,7 +759,7 @@ mod tests {
 
     #[test]
     fn a_day_off_with_nothing_in_it_is_no_news() {
-        let now: DateTime<Utc> = "2026-08-14T18:00:00Z".parse().unwrap();
+        let now: Moment = "2026-08-14T18:00:00Z".parse().unwrap();
         let day = |kind: &str, started: &str, ended: &str| day_json(serde_json::json!({ "kind": kind, "started_at": started, "ended_at": ended }));
         let (nine, noon, five) = ("2026-08-14T09:00:00Z", "2026-08-14T12:00:00Z", "2026-08-14T17:00:00Z");
         assert!(is_news(&day("work", nine, five), now));

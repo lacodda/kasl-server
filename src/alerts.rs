@@ -51,13 +51,13 @@
 //! person an alert is about is told as it is raised, in the same transaction
 //! (ADR 0020).
 
+use crate::time::{Date, Days, Moment};
 use axum::{
     Json,
     extract::{Path, Query, State},
     http::StatusCode,
     response::IntoResponse,
 };
-use chrono::{DateTime, NaiveDate, TimeDelta, Utc};
 use rust_decimal::{Decimal, prelude::ToPrimitive};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
@@ -190,17 +190,17 @@ pub struct Observation {
     /// machine whose employee is on holiday pulses `idle` all week and uploads
     /// nothing at all. Reading one of them is how a rule about *silence*
     /// alerts on somebody who is plainly talking.
-    pub last_seen_at: Option<DateTime<Utc>>,
+    pub last_seen_at: Option<Moment>,
     /// Whether this person has any live agent token. Somebody with none is not
     /// silent - they were never asked to speak.
     pub has_live_agent: bool,
     /// The finished day with the most seconds worked in the window the sweep
     /// looks at, as `(date, worked_seconds, kind)`.
-    pub longest_finished_day: Option<(NaiveDate, i64, WorkdayKind)>,
+    pub longest_finished_day: Option<(Date, i64, WorkdayKind)>,
     /// A day still open, as `(date, started_at)`. At most one: the schema
     /// allows a person one day per date, and a second open day would be a much
     /// louder problem than this rule.
-    pub open_day: Option<(NaiveDate, DateTime<Utc>)>,
+    pub open_day: Option<(Date, Moment)>,
     /// This person's share of a full day on the date of
     /// `longest_finished_day` (ADR 0030).
     pub work_rate: Decimal,
@@ -222,7 +222,7 @@ pub struct Finding {
     /// sentence, and only the first lets a reader disagree with it (ADR 0017).
     pub against_seconds: Option<i64>,
     /// The date it is about, for the rules that are about a day.
-    pub subject_date: Option<NaiveDate>,
+    pub subject_date: Option<Date>,
 }
 
 /// Every rule, applied to one person.
@@ -230,7 +230,7 @@ pub struct Finding {
 /// The whole of what this server is willing to interrupt somebody about, in
 /// one function, so the set can be read in one place and a fourth rule has an
 /// obvious home.
-pub fn findings(observation: &Observation, calendar: &Calendar, standard_hours: Decimal, thresholds: &Thresholds, now: DateTime<Utc>) -> Vec<Finding> {
+pub fn findings(observation: &Observation, calendar: &Calendar, standard_hours: Decimal, thresholds: &Thresholds, now: Moment) -> Vec<Finding> {
     let mut found = Vec::new();
 
     if let Some(silent_for) = silent_for(observation, thresholds, now) {
@@ -278,12 +278,12 @@ pub fn findings(observation: &Observation, calendar: &Calendar, standard_hours: 
 /// the token was issued - but this rule cannot see that date, and inventing
 /// one would be worse than the `no_data` signal's honest silence. `None`, and
 /// the team table's "never reported" keeps that case.
-fn silent_for(observation: &Observation, thresholds: &Thresholds, now: DateTime<Utc>) -> Option<i64> {
+fn silent_for(observation: &Observation, thresholds: &Thresholds, now: Moment) -> Option<i64> {
     if !observation.has_live_agent {
         return None;
     }
     let last_seen = observation.last_seen_at?;
-    let silent = (now - last_seen).num_seconds();
+    let silent = (now - last_seen).as_secs();
     (silent >= thresholds.silence_seconds()).then_some(silent)
 }
 
@@ -299,7 +299,7 @@ fn silent_for(observation: &Observation, thresholds: &Thresholds, now: DateTime<
 /// zero, so any work at all on it would exceed the norm by an infinite share,
 /// and "you worked on your holiday" is a fact this product has no business
 /// raising with a manager. That is between the employee and their own screen.
-fn overworked(observation: &Observation, calendar: &Calendar, standard_hours: Decimal, thresholds: &Thresholds) -> Option<(NaiveDate, i64, i64)> {
+fn overworked(observation: &Observation, calendar: &Calendar, standard_hours: Decimal, thresholds: &Thresholds) -> Option<(Date, i64, i64)> {
     let (date, worked, kind) = observation.longest_finished_day?;
     if !kind.owes_the_norm() {
         return None;
@@ -324,9 +324,9 @@ fn overworked(observation: &Observation, calendar: &Calendar, standard_hours: De
 /// Measured from the day's start on the wall clock, not from its norm: an open
 /// day has no total yet - there is nothing to compare with a norm - and what
 /// is wrong with it is simply elapsed time.
-fn open_too_long(observation: &Observation, thresholds: &Thresholds, now: DateTime<Utc>) -> Option<(NaiveDate, i64)> {
+fn open_too_long(observation: &Observation, thresholds: &Thresholds, now: Moment) -> Option<(Date, i64)> {
     let (date, started_at) = observation.open_day?;
-    let open_for = (now - started_at).num_seconds();
+    let open_for = (now - started_at).as_secs();
     (open_for >= thresholds.open_day_seconds()).then_some((date, open_for))
 }
 
@@ -372,14 +372,14 @@ pub struct Swept {
 /// and the server re-raising it on the next sweep is the exact behaviour that
 /// makes people stop reading alerts. It comes back only if the condition
 /// resolves and later becomes true again, which is a genuinely new event.
-pub async fn sweep(pool: &PgPool, now: DateTime<Utc>, webhooks: &Webhooks) -> Result<Swept, ApiError> {
+pub async fn sweep(pool: &PgPool, now: Moment, webhooks: &Webhooks) -> Result<Swept, ApiError> {
     let thresholds = Thresholds::load(pool).await?;
     let standard_hours: Decimal = sqlx::query_scalar("SELECT standard_hours FROM settings WHERE singleton")
         .fetch_one(pool)
         .await?;
 
-    let today = now.date_naive();
-    let from = today - TimeDelta::days(LOOKBACK_DAYS);
+    let today = now.date();
+    let from = today - Days(LOOKBACK_DAYS);
     let calendar = Calendar::load(pool, from, today).await?;
 
     let observations = observe(pool, from, today).await?;
@@ -532,7 +532,7 @@ async fn announce(
     user_id: Uuid,
     alert: AlertPayload,
     by: Option<String>,
-    now: DateTime<Utc>,
+    now: Moment,
 ) -> Result<(), ApiError> {
     if !webhooks.anyone_hears(step) {
         return Ok(());
@@ -548,7 +548,7 @@ async fn announce(
 /// sweep writes the record, and who is allowed to *read* a given row is
 /// decided when the feed is asked for. Filtering here would make an alert's
 /// existence depend on who happened to trigger the sweep.
-async fn observe(pool: &PgPool, from: NaiveDate, to: NaiveDate) -> Result<Vec<Observation>, ApiError> {
+async fn observe(pool: &PgPool, from: Date, to: Date) -> Result<Vec<Observation>, ApiError> {
     let rows: Vec<ObservationRow> = sqlx::query_as(
         "SELECT u.id AS user_id,
                 (SELECT max(greatest(a.last_seen_at, a.heartbeat_received_at))
@@ -617,13 +617,13 @@ async fn observe(pool: &PgPool, from: NaiveDate, to: NaiveDate) -> Result<Vec<Ob
 #[derive(Debug, sqlx::FromRow)]
 struct ObservationRow {
     user_id: Uuid,
-    last_seen_at: Option<DateTime<Utc>>,
+    last_seen_at: Option<Moment>,
     has_live_agent: bool,
-    longest_date: Option<NaiveDate>,
+    longest_date: Option<Date>,
     longest_worked: Option<i64>,
     longest_kind: Option<WorkdayKind>,
-    open_date: Option<NaiveDate>,
-    open_started_at: Option<DateTime<Utc>>,
+    open_date: Option<Date>,
+    open_started_at: Option<Moment>,
 }
 
 impl From<ObservationRow> for Observation {
@@ -656,16 +656,16 @@ pub struct Alert {
     pub department: Option<String>,
     pub rule: AlertRule,
     pub state: AlertState,
-    pub fired_at: DateTime<Utc>,
-    pub resolved_at: Option<DateTime<Utc>>,
-    pub acknowledged_at: Option<DateTime<Utc>>,
+    pub fired_at: Moment,
+    pub resolved_at: Option<Moment>,
+    pub acknowledged_at: Option<Moment>,
     /// Who answered it, by name, so the feed can say so without a second
     /// request. Null on one the server resolved by itself - which is how "it
     /// went away" is told from "somebody decided it was fine".
     pub acknowledged_by: Option<String>,
     pub observed_seconds: i64,
     pub against_seconds: Option<i64>,
-    pub subject_date: Option<NaiveDate>,
+    pub subject_date: Option<Date>,
 }
 
 /// The feed, and what the reader can say about it.
@@ -815,7 +815,7 @@ pub async fn acknowledge(State(state): State<AppState>, user: CurrentUser, Path(
             .bind(user.user_id)
             .fetch_one(&mut *tx)
             .await?;
-        announce(&mut tx, &state.webhooks, EventKind::AlertAcknowledged, subject, alert, Some(by), Utc::now()).await?;
+        announce(&mut tx, &state.webhooks, EventKind::AlertAcknowledged, subject, alert, Some(by), Moment::now()).await?;
     }
     tx.commit().await?;
 
@@ -921,7 +921,7 @@ pub fn run_sweeps(pool: PgPool, webhooks: std::sync::Arc<Webhooks>, recorder: st
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             ticker.tick().await;
-            let swept = sweep(&pool, Utc::now(), &webhooks).await;
+            let swept = sweep(&pool, Moment::now(), &webhooks).await;
             recorder.record_run(Task::AlertSweep, swept.is_ok());
             match swept {
                 Ok(swept) if swept.raised > 0 || swept.resolved > 0 => {
@@ -938,6 +938,7 @@ pub fn run_sweeps(pool: PgPool, webhooks: std::sync::Arc<Webhooks>, recorder: st
 mod tests {
     use super::*;
     use crate::calendar::{CalendarDay, CalendarDayKind};
+    use crate::time::SignedDuration;
 
     fn thresholds() -> Thresholds {
         Thresholds {
@@ -947,7 +948,7 @@ mod tests {
         }
     }
 
-    fn now() -> DateTime<Utc> {
+    fn now() -> Moment {
         "2026-09-18T12:00:00Z".parse().expect("a fixed moment for the arithmetic")
     }
 
@@ -956,7 +957,7 @@ mod tests {
     fn quiet_observation() -> Observation {
         Observation {
             user_id: Uuid::nil(),
-            last_seen_at: Some(now() - TimeDelta::hours(1)),
+            last_seen_at: Some(now() - SignedDuration::from_hours(1)),
             has_live_agent: true,
             longest_finished_day: Some(("2026-09-17".parse().unwrap(), 8 * SECONDS_PER_HOUR, WorkdayKind::Work)),
             open_day: None,
@@ -979,7 +980,7 @@ mod tests {
         let mut observation = quiet_observation();
 
         // Eleven hours is a night. Twelve is the threshold.
-        observation.last_seen_at = Some(now() - TimeDelta::hours(11));
+        observation.last_seen_at = Some(now() - SignedDuration::from_hours(11));
         assert!(
             !findings(&observation, &Calendar::empty(), eight_hours(), &thresholds(), now())
                 .iter()
@@ -987,7 +988,7 @@ mod tests {
             "a night's silence is not an alert",
         );
 
-        observation.last_seen_at = Some(now() - TimeDelta::hours(13));
+        observation.last_seen_at = Some(now() - SignedDuration::from_hours(13));
         let found = findings(&observation, &Calendar::empty(), eight_hours(), &thresholds(), now());
         let silence = found
             .iter()
@@ -1010,7 +1011,7 @@ mod tests {
         // useful sentence than "quiet for 400 hours".
         let mut observation = quiet_observation();
         observation.has_live_agent = false;
-        observation.last_seen_at = Some(now() - TimeDelta::days(30));
+        observation.last_seen_at = Some(now() - Days(30));
 
         assert!(
             !findings(&observation, &Calendar::empty(), eight_hours(), &thresholds(), now())
@@ -1023,7 +1024,7 @@ mod tests {
     #[test]
     fn overwork_is_measured_against_that_persons_own_norm() {
         let mut observation = quiet_observation();
-        let date: NaiveDate = "2026-09-17".parse().unwrap();
+        let date: Date = "2026-09-17".parse().unwrap();
 
         // Full rate: the bar is twelve hours (8 x 1.5). Eleven is a long day
         // and not an alert.
@@ -1069,7 +1070,7 @@ mod tests {
         // `standard_hours` alone: on a short day the norm is seven, so the
         // bar is 10.5 rather than 12, and ten and a half hours on the eve of
         // a holiday is exactly the case worth noticing.
-        let eve: NaiveDate = "2026-09-17".parse().unwrap();
+        let eve: Date = "2026-09-17".parse().unwrap();
         let calendar = Calendar::from_days(vec![CalendarDay {
             date: eve,
             kind: CalendarDayKind::ShortDay,
@@ -1100,8 +1101,8 @@ mod tests {
         // Working one is worth noticing and this is not the rule that notices
         // it: there is no norm here to be a factor of, so a threshold would be
         // a number invented after all.
-        let saturday: NaiveDate = "2026-09-19".parse().unwrap();
-        assert_eq!(saturday.format("%a").to_string(), "Sat", "the fixture has to actually be a Saturday");
+        let saturday: Date = "2026-09-19".parse().unwrap();
+        assert_eq!(saturday.format("%a"), "Sat", "the fixture has to actually be a Saturday");
 
         let mut observation = quiet_observation();
         observation.longest_finished_day = Some((saturday, 14 * SECONDS_PER_HOUR, WorkdayKind::Work));
@@ -1133,17 +1134,17 @@ mod tests {
     #[test]
     fn a_day_open_too_long_is_an_alert() {
         let mut observation = quiet_observation();
-        let date: NaiveDate = "2026-09-18".parse().unwrap();
+        let date: Date = "2026-09-18".parse().unwrap();
 
         // Fifteen hours is a very long day somebody may still be inside.
-        observation.open_day = Some((date, now() - TimeDelta::hours(15)));
+        observation.open_day = Some((date, now() - SignedDuration::from_hours(15)));
         assert!(
             !findings(&observation, &Calendar::empty(), eight_hours(), &thresholds(), now())
                 .iter()
                 .any(|f| f.rule == AlertRule::DayNotClosed),
         );
 
-        observation.open_day = Some((date, now() - TimeDelta::hours(17)));
+        observation.open_day = Some((date, now() - SignedDuration::from_hours(17)));
         let found = findings(&observation, &Calendar::empty(), eight_hours(), &thresholds(), now());
         let open = found
             .iter()
@@ -1162,7 +1163,7 @@ mod tests {
         // overwork.
         let mut observation = quiet_observation();
         observation.work_rate = Decimal::new(5, 1);
-        observation.open_day = Some(("2026-09-18".parse().unwrap(), now() - TimeDelta::hours(17)));
+        observation.open_day = Some(("2026-09-18".parse().unwrap(), now() - SignedDuration::from_hours(17)));
 
         assert!(
             findings(&observation, &Calendar::empty(), eight_hours(), &thresholds(), now())
@@ -1177,7 +1178,7 @@ mod tests {
         // failure this guards is a threshold read from settings and then
         // ignored in favour of a constant.
         let mut observation = quiet_observation();
-        observation.last_seen_at = Some(now() - TimeDelta::hours(5));
+        observation.last_seen_at = Some(now() - SignedDuration::from_hours(5));
 
         let strict = Thresholds {
             alert_silence_hours: 4,
@@ -1203,10 +1204,10 @@ mod tests {
         // only the worst would hide the open day behind the silence.
         let observation = Observation {
             user_id: Uuid::nil(),
-            last_seen_at: Some(now() - TimeDelta::hours(20)),
+            last_seen_at: Some(now() - SignedDuration::from_hours(20)),
             has_live_agent: true,
             longest_finished_day: Some(("2026-09-17".parse().unwrap(), 13 * SECONDS_PER_HOUR, WorkdayKind::Work)),
-            open_day: Some(("2026-09-18".parse().unwrap(), now() - TimeDelta::hours(20))),
+            open_day: Some(("2026-09-18".parse().unwrap(), now() - SignedDuration::from_hours(20))),
             work_rate: Decimal::ONE,
         };
 

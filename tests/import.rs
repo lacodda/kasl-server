@@ -10,8 +10,8 @@
 
 mod support;
 
-use chrono::FixedOffset;
 use kasl_server::import;
+use kasl_server::time::{Date, Offset};
 use support::TestServer;
 
 /// Builds a SQLite database shaped like an agent's, at the given path.
@@ -53,8 +53,8 @@ fn agent_db(path: &std::path::Path) {
         .expect("the fixture schema should apply");
 }
 
-fn offset(hours: i32) -> FixedOffset {
-    FixedOffset::east_opt(hours * 3600).expect("a valid offset")
+fn offset(hours: i8) -> Offset {
+    Offset::constant(hours)
 }
 
 /// A scratch path for a fixture database, removed when the test ends.
@@ -223,7 +223,7 @@ fn a_date_range_splits_a_history_that_crossed_time_zones() {
     agent_db(&scratch.0);
     let (days, _) = import::read_agent_db(&scratch.0).unwrap();
 
-    let day = |text: &str| text.parse::<chrono::NaiveDate>().unwrap();
+    let day = |text: &str| text.parse::<Date>().unwrap();
 
     // Both ends are inclusive: an operator splitting a year at a move date
     // writes the same date as the end of one run and the start of the next,

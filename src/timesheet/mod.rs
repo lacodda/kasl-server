@@ -29,12 +29,12 @@ mod workbook;
 
 use std::collections::HashMap;
 
+use crate::time::{Date, Moment};
 use axum::{
     Json,
     extract::{Query, State},
     response::{IntoResponse, Response},
 };
-use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
@@ -68,7 +68,7 @@ pub struct MonthQuery {
 /// Separate from the handlers so the parsing - and its refusals - can be read
 /// and tested without a database behind them. The end comes from the calendar
 /// rather than from adding 30 days, which is where February goes wrong.
-pub fn month_bounds(month: &str) -> Result<(NaiveDate, NaiveDate), ApiError> {
+pub fn month_bounds(month: &str) -> Result<(Date, Date), ApiError> {
     let shape = || ApiError::bad_request(format!("`month` must be YYYY-MM, got `{month}`"));
 
     // Parsed as a whole date so `2026-08-15` is refused rather than silently
@@ -78,18 +78,8 @@ pub fn month_bounds(month: &str) -> Result<(NaiveDate, NaiveDate), ApiError> {
     if rest.len() != 2 || year.len() != 4 {
         return Err(shape());
     }
-    let first = NaiveDate::parse_from_str(&format!("{month}-01"), "%Y-%m-%d").map_err(|_| shape())?;
-
-    // The first of the next month, stepped back one day: the only arithmetic
-    // that gets December and February right without a table of lengths.
-    let next = if first.month() == 12 {
-        NaiveDate::from_ymd_opt(first.year() + 1, 1, 1)
-    } else {
-        NaiveDate::from_ymd_opt(first.year(), first.month() + 1, 1)
-    };
-    let last = next.and_then(|next| next.pred_opt()).ok_or_else(shape)?;
-
-    Ok((first, last))
+    let first: Date = format!("{month}-01").parse().map_err(|_| shape())?;
+    Ok((first, first.last_of_month()))
 }
 
 // The answer ------------------------------------------------------------------
@@ -143,7 +133,7 @@ pub enum Filed {
 /// One date of one person's month.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Cell {
-    pub date: NaiveDate,
+    pub date: Date,
     pub state: CellState,
     /// The kind of day the agent recorded. Absent where nothing was.
     pub kind: Option<WorkdayKind>,
@@ -223,7 +213,7 @@ pub struct Row {
 /// draws, and its header.
 #[derive(Debug, Clone, Serialize)]
 pub struct Column {
-    pub date: NaiveDate,
+    pub date: Date,
     /// What the date is worth at a full day: the calendar's rule (ADR 0017).
     /// The plan row of a timesheet.
     pub hours: Decimal,
@@ -242,10 +232,10 @@ pub struct Column {
 pub struct Timesheet {
     /// The month asked for, echoed as `YYYY-MM`.
     pub month: String,
-    pub from: NaiveDate,
-    pub to: NaiveDate,
+    pub from: Date,
+    pub to: Date,
     /// The server's date, which "come due" is measured by (ADR 0023).
-    pub today: NaiveDate,
+    pub today: Date,
     /// The installation's full day, in hours.
     pub standard_hours: Decimal,
     /// Whether this installation approves days, so a screen can say what an
@@ -261,17 +251,17 @@ pub struct Timesheet {
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub(crate) struct Recorded {
     pub(crate) user_id: Uuid,
-    pub(crate) date: NaiveDate,
+    pub(crate) date: Date,
     pub(crate) kind: WorkdayKind,
-    pub(crate) started_at: DateTime<Utc>,
-    pub(crate) ended_at: Option<DateTime<Utc>>,
+    pub(crate) started_at: Moment,
+    pub(crate) ended_at: Option<Moment>,
     pub(crate) worked_seconds: Option<i64>,
     pub(crate) paused_seconds: i64,
     pub(crate) open: bool,
     /// When the person's next working day began, if one has.
-    pub(crate) next_started_at: Option<DateTime<Utc>>,
+    pub(crate) next_started_at: Option<Moment>,
     /// When the day was first reported, if it has been.
-    pub(crate) first_reported_at: Option<DateTime<Utc>>,
+    pub(crate) first_reported_at: Option<Moment>,
 }
 
 async fn recorded(pool: &PgPool, ids: &[Uuid], range: &Range) -> Result<Vec<Recorded>, ApiError> {
@@ -306,7 +296,7 @@ async fn recorded(pool: &PgPool, ids: &[Uuid], range: &Range) -> Result<Vec<Reco
 /// The whole rule in one place, without a database, so every branch can be
 /// held by a test. `owed` is what the calendar asks of the person on the date
 /// at their share of a full day; `today` is the server's date.
-pub(crate) fn cell(date: NaiveDate, today: NaiveDate, day: Option<&Recorded>, owed: i64, report: Option<Status>) -> Cell {
+pub(crate) fn cell(date: Date, today: Date, day: Option<&Recorded>, owed: i64, report: Option<Status>) -> Cell {
     let (state, filed) = match day {
         // Away first: a day of leave is excused whatever else is true of it,
         // and asks for no report - there is nothing to put a name to.
@@ -344,9 +334,8 @@ fn filed(day: &Recorded) -> Filed {
 }
 
 /// The month's dates as the calendar has them.
-fn columns(calendar: &Calendar, from: NaiveDate, to: NaiveDate, standard_hours: Decimal) -> Vec<Column> {
-    from.iter_days()
-        .take_while(|date| *date <= to)
+fn columns(calendar: &Calendar, from: Date, to: Date, standard_hours: Decimal) -> Vec<Column> {
+    from.through(to)
         .map(|date| {
             let day = calendar.day(date);
             Column {
@@ -372,12 +361,12 @@ pub(crate) struct Sheet {
     pub(crate) members: Vec<Member>,
     pub(crate) standard_hours: Decimal,
     /// The server's date, which "come due" is measured by (ADR 0023).
-    pub(crate) today: NaiveDate,
+    pub(crate) today: Date,
     /// Every date of the range, as the calendar has it.
     pub(crate) dates: Vec<Column>,
     calendar: Calendar,
-    days: HashMap<(Uuid, NaiveDate), Recorded>,
-    reports: HashMap<(Uuid, NaiveDate), Status>,
+    days: HashMap<(Uuid, Date), Recorded>,
+    reports: HashMap<(Uuid, Date), Status>,
 }
 
 impl Sheet {
@@ -397,12 +386,12 @@ impl Sheet {
 
         // Looked up by person and date: a scan per date would be people x
         // dates x days, the shape of loop that is fine for a team of five.
-        let days: HashMap<(Uuid, NaiveDate), Recorded> = recorded(pool, &ids, range)
+        let days: HashMap<(Uuid, Date), Recorded> = recorded(pool, &ids, range)
             .await?
             .into_iter()
             .map(|day| ((day.user_id, day.date), day))
             .collect();
-        let reports: HashMap<(Uuid, NaiveDate), Status> = reports::for_people(pool, &ids, range)
+        let reports: HashMap<(Uuid, Date), Status> = reports::for_people(pool, &ids, range)
             .await?
             .into_iter()
             .map(|report| ((report.user_id, report.date), report.status))
@@ -420,14 +409,14 @@ impl Sheet {
     }
 
     /// What `date` was for `member`: [`cell`], given what the sheet holds.
-    pub(crate) fn cell(&self, member: &Member, date: NaiveDate) -> Cell {
+    pub(crate) fn cell(&self, member: &Member, date: Date) -> Cell {
         let owed = self.calendar.norm_seconds(date, self.standard_hours, member.employment.share_on(date));
         let key = (member.id, date);
         cell(date, self.today, self.days.get(&key), owed, self.reports.get(&key).copied())
     }
 
     /// The day recorded under `member` on `date`, if one was.
-    pub(crate) fn recorded(&self, member: &Member, date: NaiveDate) -> Option<&Recorded> {
+    pub(crate) fn recorded(&self, member: &Member, date: Date) -> Option<&Recorded> {
         self.days.get(&(member.id, date))
     }
 }
@@ -532,15 +521,15 @@ pub async fn my_workbook(State(state): State<AppState>, user: CurrentUser, Query
 mod tests {
     use super::*;
 
-    fn date(text: &str) -> NaiveDate {
+    fn date(text: &str) -> Date {
         text.parse().expect("a test date")
     }
 
-    fn at(text: &str) -> DateTime<Utc> {
+    fn at(text: &str) -> Moment {
         text.parse().expect("a test instant")
     }
 
-    fn bounds(month: &str) -> (NaiveDate, NaiveDate) {
+    fn bounds(month: &str) -> (Date, Date) {
         month_bounds(month).expect("a valid month")
     }
 

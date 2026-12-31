@@ -10,12 +10,12 @@
 //! per request and cost the one thing this server cannot give up: the ability
 //! to end someone's access now, on the afternoon they leave (ADR 0007).
 
+use crate::time::{Days, Moment};
 use anyhow::{Context, Result};
 use argon2::{
     Argon2,
     password_hash::{PasswordHasher, PasswordVerifier, phc::PasswordHash},
 };
-use chrono::{DateTime, Duration, Utc};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -60,7 +60,7 @@ pub fn verify_password(password: &str, stored: &str) -> bool {
 pub struct IssuedSession {
     /// Handed to the client once, in a cookie, and never stored anywhere.
     pub token: String,
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: Moment,
 }
 
 /// Creates a session for a user.
@@ -75,7 +75,7 @@ pub async fn issue(pool: &PgPool, user_id: Uuid) -> Result<IssuedSession> {
         let _ = write!(acc, "{byte:02x}");
         acc
     });
-    let expires_at = Utc::now() + Duration::days(SESSION_LIFETIME_DAYS);
+    let expires_at = Moment::now() + Days(SESSION_LIFETIME_DAYS);
 
     sqlx::query("INSERT INTO sessions (user_id, token_hash, expires_at) VALUES ($1, $2, $3)")
         .bind(user_id)

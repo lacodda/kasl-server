@@ -11,7 +11,7 @@
 mod support;
 
 use axum::http::StatusCode;
-use chrono::{Datelike, Days, NaiveDate, Weekday};
+use kasl_server::time::{Date, Days};
 use serde_json::{Value, json};
 use support::TestServer;
 
@@ -46,7 +46,7 @@ async fn cast(server: &TestServer) -> Cast {
 }
 
 /// Nine to five on a date, with nothing in between.
-fn eight_hours(date: NaiveDate) -> Value {
+fn eight_hours(date: Date) -> Value {
     json!({
         "date": date,
         "started_at": format!("{date}T09:00:00+00:00"),
@@ -56,12 +56,12 @@ fn eight_hours(date: NaiveDate) -> Value {
     })
 }
 
-async fn work(server: &TestServer, date: NaiveDate) {
+async fn work(server: &TestServer, date: Date) {
     let (status, body) = server.post_day(&server.token, eight_hours(date)).await;
     assert!(status.is_success(), "{body}");
 }
 
-fn date(text: &str) -> NaiveDate {
+fn date(text: &str) -> Date {
     text.parse().unwrap()
 }
 
@@ -173,14 +173,14 @@ async fn a_month_comes_to_what_its_accruals_do() {
 async fn the_running_month_is_foreseen_to_its_end() {
     let Some(server) = TestServer::start().await else { return };
     let cast = cast(&server).await;
-    let today: NaiveDate = server.scalar("SELECT current_date").await;
+    let today: Date = server.scalar("SELECT current_date").await;
     // Eight hours on every weekday of the last five weeks, and of today's month
     // before today: the norm exactly.
-    let first = today.with_day(1).unwrap();
-    let from = first.min(today - Days::new(35));
+    let first = today.first_of_month();
+    let from = first.min(today - Days(35));
     paid(&server, &cast, "monthly", "4000").await;
-    for day in from.iter_days().take_while(|day| *day < today) {
-        if !matches!(day.weekday(), Weekday::Sat | Weekday::Sun) {
+    for day in from.onward().take_while(|day| *day < today) {
+        if !day.is_weekend() {
             work(&server, day).await;
         }
     }

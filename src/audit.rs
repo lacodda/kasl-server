@@ -10,12 +10,12 @@
 //! loudly and swallowed, because refusing a token revocation because its audit
 //! entry would not write is worse in every direction.
 
+use crate::time::Moment;
 use axum::{
     Json,
     extract::{Query, State},
     response::IntoResponse,
 };
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -219,7 +219,7 @@ pub struct AuditRow {
     pub target_id: Option<Uuid>,
     pub target_label: Option<String>,
     pub details: Option<serde_json::Value>,
-    pub at: DateTime<Utc>,
+    pub at: Moment,
 }
 
 /// Which slice of the log to read.
@@ -231,8 +231,8 @@ pub struct AuditQuery {
     pub target_id: Option<Uuid>,
     /// One kind of action, e.g. `agent.issued`.
     pub action: Option<String>,
-    pub since: Option<DateTime<Utc>>,
-    pub until: Option<DateTime<Utc>>,
+    pub since: Option<Moment>,
+    pub until: Option<Moment>,
     /// How many entries to return. Clamped; see `MAX_LIMIT`.
     pub limit: Option<i64>,
     /// How many to skip, for paging back through history.

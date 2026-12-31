@@ -16,13 +16,13 @@
 //! positive and the kind says which way it goes, so the audit log can name the
 //! kind without the amount.
 
+use crate::time::{Date, Moment};
 use axum::{
     Json,
     extract::{Path, Query, State},
     http::StatusCode,
     response::IntoResponse,
 };
-use chrono::{DateTime, NaiveDate, Utc};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
@@ -60,7 +60,7 @@ pub enum Kind {
 pub struct Entry {
     pub id: i64,
     pub user_id: Uuid,
-    pub date: NaiveDate,
+    pub date: Date,
     pub kind: Kind,
     pub amount: Decimal,
     pub currency: String,
@@ -70,7 +70,7 @@ pub struct Entry {
     pub corrected_by: Option<i64>,
     pub recorded_by: Uuid,
     pub recorded_by_name: String,
-    pub recorded_at: DateTime<Utc>,
+    pub recorded_at: Moment,
 }
 
 impl Entry {
@@ -86,7 +86,7 @@ impl Entry {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Counted {
     pub id: i64,
-    pub date: NaiveDate,
+    pub date: Date,
     pub kind: Kind,
     #[serde(with = "rust_decimal::serde::str")]
     pub amount: Decimal,
@@ -148,7 +148,7 @@ pub fn parse_amount(text: &str, currency: &Currency) -> Result<Decimal, ApiError
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NewEntry {
-    pub date: NaiveDate,
+    pub date: Date,
     pub kind: Kind,
     /// A decimal string, like `"150.00"`, never negative. `"0"` only in a
     /// correction, where it withdraws the entry corrected.
@@ -165,7 +165,7 @@ pub struct NewEntry {
 /// An entry checked and ready to write.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckedEntry {
-    pub date: NaiveDate,
+    pub date: Date,
     pub kind: Kind,
     pub amount: Decimal,
     pub currency: Currency,
@@ -257,7 +257,7 @@ where
 #[derive(Debug, Serialize)]
 pub struct EntryView {
     pub id: i64,
-    pub date: NaiveDate,
+    pub date: Date,
     pub kind: Kind,
     /// A decimal string in the entry's currency.
     pub amount: String,
@@ -269,7 +269,7 @@ pub struct EntryView {
     pub corrected_by: Option<i64>,
     /// Whether it counts: not corrected, and not a withdrawal.
     pub counted: bool,
-    pub recorded_at: DateTime<Utc>,
+    pub recorded_at: Moment,
     pub recorded_by: terms::Recorder,
 }
 
@@ -298,8 +298,8 @@ impl EntryView {
 #[derive(Debug, Serialize)]
 pub struct Adjustments {
     pub user_id: Uuid,
-    pub from: NaiveDate,
-    pub to: NaiveDate,
+    pub from: Date,
+    pub to: Date,
     /// Every entry dated in the range, corrected ones and withdrawals
     /// included, oldest first.
     pub entries: Vec<EntryView>,
@@ -489,7 +489,7 @@ mod tests {
             corrected_by,
             recorded_by: Uuid::nil(),
             recorded_by_name: "admin".to_string(),
-            recorded_at: DateTime::<Utc>::UNIX_EPOCH,
+            recorded_at: Moment::UNIX_EPOCH,
         }
     }
 

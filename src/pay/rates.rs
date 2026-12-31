@@ -19,8 +19,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::time::{Date, Moment};
 use axum::{Json, extract::State, http::StatusCode, response::IntoResponse};
-use chrono::{DateTime, NaiveDate, Utc};
 use rust_decimal::{Decimal, RoundingStrategy};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
@@ -58,7 +58,7 @@ pub enum Source {
 /// A rate as stored, without the pair it is of.
 #[derive(Debug, Clone, Copy)]
 struct Dated {
-    effective_from: NaiveDate,
+    effective_from: Date,
     id: i64,
     source: Source,
     rate: Decimal,
@@ -69,14 +69,14 @@ struct Dated {
 pub struct InForce {
     pub rate: Decimal,
     /// Since when. For a rate made out of two, the earlier of theirs.
-    pub effective_from: NaiveDate,
+    pub effective_from: Date,
     pub source: Source,
 }
 
 impl InForce {
     /// Which of two applies: the newer, and of two as new the one somebody
     /// entered - they were looking at the bank's when they did.
-    fn standing(&self) -> (NaiveDate, bool) {
+    fn standing(&self) -> (Date, bool) {
         (self.effective_from, self.source == Source::Entered)
     }
 }
@@ -98,11 +98,11 @@ impl Rates {
     /// A bank prices everything against its own currency, so its rows are read
     /// for the codes asked about and for the banks' own; an entered one is
     /// read whatever it is between, since a chain can go through it.
-    async fn load(connection: &mut sqlx::PgConnection, codes: &[String], through: NaiveDate) -> Result<Self, ApiError> {
+    async fn load(connection: &mut sqlx::PgConnection, codes: &[String], through: Date) -> Result<Self, ApiError> {
         let mut wanted: BTreeSet<String> = codes.iter().cloned().collect();
         wanted.extend(Bank::ALL.iter().map(|bank| bank.home().to_string()));
         let wanted: Vec<String> = wanted.into_iter().collect();
-        let rows: Vec<(String, String, NaiveDate, i64, Source, Decimal)> = sqlx::query_as(
+        let rows: Vec<(String, String, Date, i64, Source, Decimal)> = sqlx::query_as(
             "SELECT currency, quote, effective_from, id, source, rate
              FROM exchange_rates
              WHERE effective_from <= $2 AND (source = 'entered' OR (currency = ANY($1) AND quote = ANY($1)))",
@@ -114,7 +114,7 @@ impl Rates {
         Ok(Self::of(rows))
     }
 
-    fn of(rows: Vec<(String, String, NaiveDate, i64, Source, Decimal)>) -> Self {
+    fn of(rows: Vec<(String, String, Date, i64, Source, Decimal)>) -> Self {
         let mut rates = Self::default();
         for (currency, quote, effective_from, id, source, rate) in rows {
             rates.beside.entry(currency.clone()).or_default().insert(quote.clone());
@@ -133,7 +133,7 @@ impl Rates {
     }
 
     /// The rate stated for a pair, one way round only.
-    fn stated_on(&self, currency: &str, quote: &str, date: NaiveDate) -> Option<InForce> {
+    fn stated_on(&self, currency: &str, quote: &str, date: Date) -> Option<InForce> {
         let dated = self.stated.get(&(currency.to_string(), quote.to_string()))?;
         let after = dated.partition_point(|rate| rate.effective_from <= date);
         let rate = dated.get(after.checked_sub(1)?)?;
@@ -145,7 +145,7 @@ impl Rates {
     }
 
     /// The rate of a pair, whichever way round it was stated.
-    fn between(&self, currency: &str, quote: &str, date: NaiveDate) -> Option<InForce> {
+    fn between(&self, currency: &str, quote: &str, date: Date) -> Option<InForce> {
         let turned = self.stated_on(quote, currency, date).and_then(|rate| {
             Some(InForce {
                 rate: Decimal::ONE.checked_div(rate.rate)?,
@@ -161,7 +161,7 @@ impl Rates {
     ///
     /// One step and no more. A longer chain would find a figure where nobody
     /// ever gave one.
-    pub fn on(&self, currency: &str, quote: &str, date: NaiveDate) -> Option<InForce> {
+    pub fn on(&self, currency: &str, quote: &str, date: Date) -> Option<InForce> {
         let mut best = self.between(currency, quote, date);
         let (Some(of_one), Some(of_other)) = (self.beside.get(currency), self.beside.get(quote)) else {
             return best;
@@ -206,7 +206,7 @@ pub struct Money {
 
 impl Money {
     /// For answering about dates up to `through`.
-    pub async fn load(pool: &PgPool, through: NaiveDate) -> Result<Self, ApiError> {
+    pub async fn load(pool: &PgPool, through: Date) -> Result<Self, ApiError> {
         let mut connection = pool.acquire().await?;
         let currencies = Currencies::load_in(&mut connection).await?;
         let rates = match currencies.base() {
@@ -222,11 +222,11 @@ impl Money {
     }
 
     /// What dated amounts come to in the base currency; nothing without one.
-    pub fn in_base<'a>(&self, amounts: impl IntoIterator<Item = (NaiveDate, &'a str, Decimal)>) -> Option<InBase> {
+    pub fn in_base<'a>(&self, amounts: impl IntoIterator<Item = (Date, &'a str, Decimal)>) -> Option<InBase> {
         let base = self.currencies.base()?;
         let mut sum = Decimal::ZERO;
         let mut without_rate: BTreeMap<&str, Decimal> = BTreeMap::new();
-        let mut used: BTreeMap<&str, (NaiveDate, InForce)> = BTreeMap::new();
+        let mut used: BTreeMap<&str, (Date, InForce)> = BTreeMap::new();
         for (date, currency, amount) in amounts {
             if currency == base.code() {
                 sum += amount;
@@ -351,7 +351,7 @@ pub struct RateView {
     /// What one unit is worth in the base currency, a decimal string of at
     /// most ten places.
     pub rate: String,
-    pub effective_from: NaiveDate,
+    pub effective_from: Date,
     pub source: Source,
 }
 
@@ -374,7 +374,7 @@ pub struct RatesView {
     /// Absent until one is chosen, and then there is nothing to convert to.
     pub base: Option<String>,
     /// The day the rates were read for.
-    pub as_of: NaiveDate,
+    pub as_of: Date,
     /// The bank whose tables are fetched, when the operator named one.
     pub bank: Option<BankView>,
     /// Every currency something is written in, other than the base, with what
@@ -388,7 +388,7 @@ pub struct RatesView {
 pub struct BankView {
     pub source: Source,
     /// The date of the newest table kept; absent before the first.
-    pub through: Option<NaiveDate>,
+    pub through: Option<Date>,
 }
 
 #[derive(Debug, Serialize)]
@@ -406,9 +406,9 @@ pub struct EnteredView {
     /// ...is worth `rate` of this.
     pub quote: String,
     pub rate: String,
-    pub effective_from: NaiveDate,
+    pub effective_from: Date,
     pub note: Option<String>,
-    pub recorded_at: DateTime<Utc>,
+    pub recorded_at: Moment,
     pub recorded_by: Recorder,
 }
 
@@ -418,9 +418,9 @@ struct EnteredRow {
     currency: String,
     quote: String,
     rate: Decimal,
-    effective_from: NaiveDate,
+    effective_from: Date,
     note: Option<String>,
-    recorded_at: DateTime<Utc>,
+    recorded_at: Moment,
     recorded_by: Uuid,
     recorded_by_name: String,
 }
@@ -506,7 +506,7 @@ pub struct NewRate {
     #[serde(default)]
     pub quote: Option<String>,
     /// The first date it applies to.
-    pub effective_from: NaiveDate,
+    pub effective_from: Date,
     #[serde(default)]
     pub note: Option<String>,
 }
@@ -536,7 +536,7 @@ pub struct CheckedRate {
     pub currency: Currency,
     pub quote: Currency,
     pub rate: Decimal,
-    pub effective_from: NaiveDate,
+    pub effective_from: Date,
     pub note: Option<String>,
 }
 
@@ -614,7 +614,7 @@ pub async fn record(State(state): State<AppState>, user: CurrentUser, Json(input
 mod tests {
     use super::*;
 
-    fn date(text: &str) -> NaiveDate {
+    fn date(text: &str) -> Date {
         text.parse().expect("a calendar date")
     }
 

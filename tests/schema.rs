@@ -11,6 +11,7 @@
 
 mod support;
 
+use kasl_server::time::Moment;
 use sqlx::PgPool;
 use support::with_db;
 use uuid::Uuid;
@@ -221,7 +222,7 @@ async fn updated_at_follows_the_row() {
     with_db(|pool| async move {
         let user = insert_user(&pool, "touched@example.test").await;
 
-        let before: (chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>) = sqlx::query_as("SELECT created_at, updated_at FROM users WHERE id = $1")
+        let before: (Moment, Moment) = sqlx::query_as("SELECT created_at, updated_at FROM users WHERE id = $1")
             .bind(user)
             .fetch_one(&pool)
             .await
@@ -234,7 +235,7 @@ async fn updated_at_follows_the_row() {
             .await
             .expect("failed to update");
 
-        let after: (chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>) = sqlx::query_as("SELECT created_at, updated_at FROM users WHERE id = $1")
+        let after: (Moment, Moment) = sqlx::query_as("SELECT created_at, updated_at FROM users WHERE id = $1")
             .bind(user)
             .fetch_one(&pool)
             .await

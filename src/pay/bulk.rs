@@ -22,8 +22,8 @@
 
 use std::collections::HashMap;
 
+use crate::time::Date;
 use axum::{Json, extract::State, http::StatusCode, response::IntoResponse};
-use chrono::NaiveDate;
 use rust_decimal::{Decimal, RoundingStrategy};
 use serde::{Deserialize, Serialize};
 use sqlx::{Postgres, Transaction};
@@ -100,7 +100,7 @@ async fn hold(tx: &mut Transaction<'_, Postgres>, people: &[Uuid]) -> Result<Vec
 pub struct TermsRequest {
     pub people: Vec<Uuid>,
     /// The first date the new versions apply to.
-    pub effective_from: NaiveDate,
+    pub effective_from: Date,
     pub change: ChangeWire,
     /// Written on every version recorded.
     #[serde(default)]
@@ -270,7 +270,7 @@ fn raised(rate: Decimal, currency: &Currency, percent: Decimal) -> Option<Decima
 
 /// What a change comes to for one person: the version it starts from and the
 /// terms it ends at, or why it does not fit them.
-fn apply(versions: &[Version], date: NaiveDate, change: &Change, currencies: &Currencies) -> Result<Offer, Misfit> {
+fn apply(versions: &[Version], date: Date, change: &Change, currencies: &Currencies) -> Result<Offer, Misfit> {
     if versions.iter().any(|version| version.effective_from == date) {
         return Err(Misfit::AlreadyChanged);
     }
@@ -353,7 +353,7 @@ pub struct TermsRow {
     pub misfit: Option<Misfit>,
     /// The first date a version recorded already takes over from this one, so
     /// a raise that would last two weeks is seen to.
-    pub until: Option<NaiveDate>,
+    pub until: Option<Date>,
     /// The version recorded; absent in a dry run.
     pub version: Option<i64>,
 }
@@ -361,7 +361,7 @@ pub struct TermsRow {
 /// What a change of terms came to.
 #[derive(Debug, Serialize)]
 pub struct TermsOutcome {
-    pub effective_from: NaiveDate,
+    pub effective_from: Date,
     /// Whether anything was recorded.
     pub recorded: bool,
     /// In the order of their names.
@@ -499,7 +499,7 @@ fn refused(misfits: &[String], of: usize) -> ApiError {
 #[serde(deny_unknown_fields)]
 pub struct AdjustmentsRequest {
     pub people: Vec<Uuid>,
-    pub date: NaiveDate,
+    pub date: Date,
     pub kind: adjustment::Kind,
     /// What each of them gets or is charged, a decimal string.
     pub amount: String,
@@ -521,7 +521,7 @@ pub struct AdjustmentRow {
 /// What was recorded for several people.
 #[derive(Debug, Serialize)]
 pub struct AdjustmentsOutcome {
-    pub date: NaiveDate,
+    pub date: Date,
     pub kind: adjustment::Kind,
     pub amount: String,
     pub currency: String,
@@ -636,7 +636,7 @@ pub async fn record_adjustments(
 
 #[cfg(test)]
 mod tests {
-    use chrono::{DateTime, Utc};
+    use crate::time::{Date, Moment};
 
     use super::*;
 
@@ -644,7 +644,7 @@ mod tests {
         text.parse().expect("a test decimal")
     }
 
-    fn date(text: &str) -> NaiveDate {
+    fn date(text: &str) -> Date {
         text.parse().expect("a calendar date")
     }
 
@@ -659,7 +659,7 @@ mod tests {
             note: None,
             recorded_by: Uuid::nil(),
             recorded_by_name: "books".to_string(),
-            recorded_at: DateTime::<Utc>::UNIX_EPOCH,
+            recorded_at: Moment::UNIX_EPOCH,
             overtime: Overtime {
                 rest_days: Some(Decimal::TWO),
                 ..Overtime::default()
@@ -671,7 +671,7 @@ mod tests {
         raised(decimal(rate), &Currency::iso(currency), decimal(percent)).unwrap().to_string()
     }
 
-    fn applied(versions: &[Version], date: NaiveDate, change: &Change) -> Result<Offer, Misfit> {
+    fn applied(versions: &[Version], date: Date, change: &Change) -> Result<Offer, Misfit> {
         apply(versions, date, change, &Currencies::default())
     }
 

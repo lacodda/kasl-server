@@ -21,7 +21,7 @@ use axum::{
     extract::State,
     http::{HeaderMap, StatusCode, Uri},
 };
-use chrono::{DateTime, Duration, Utc};
+use kasl_server::time::{Days, Moment, SignedDuration};
 use kasl_server::webhooks::{self, Destination, Dispatched, Webhooks};
 use serde_json::{Value, json};
 use support::TestServer;
@@ -86,7 +86,7 @@ impl Receiver {
 }
 
 /// Moves an agent's last contact back, which is how somebody becomes silent.
-async fn last_seen(server: &TestServer, email: &str, at: DateTime<Utc>) {
+async fn last_seen(server: &TestServer, email: &str, at: Moment) {
     sqlx::query("UPDATE agents SET last_seen_at = $2 WHERE user_id = (SELECT id FROM users WHERE lower(email) = lower($1))")
         .bind(email)
         .bind(at)
@@ -95,13 +95,13 @@ async fn last_seen(server: &TestServer, email: &str, at: DateTime<Utc>) {
         .unwrap();
 }
 
-async fn sweep(server: &TestServer, now: DateTime<Utc>) {
+async fn sweep(server: &TestServer, now: Moment) {
     kasl_server::alerts::sweep(&server.pool, now, server.webhooks())
         .await
         .expect("the sweep should run");
 }
 
-async fn dispatch(server: &TestServer, now: DateTime<Utc>) -> Dispatched {
+async fn dispatch(server: &TestServer, now: Moment) -> Dispatched {
     webhooks::dispatch_due(&server.pool, server.webhooks(), &webhooks::client(), now)
         .await
         .expect("the dispatch should run")
@@ -121,8 +121,8 @@ async fn a_raised_alert_is_queued_with_it_and_reaches_the_channel() {
     let receiver = Receiver::start(&[]).await;
     let server = server.with_webhooks(Webhooks::new(vec![receiver.slack("KASL_WEBHOOK_TEAM", "")], Some("https://kasl.example.com")));
 
-    let now = Utc::now();
-    last_seen(&server, "employee@example.test", now - Duration::hours(30)).await;
+    let now = Moment::now();
+    last_seen(&server, "employee@example.test", now - SignedDuration::from_hours(30)).await;
     sweep(&server, now).await;
 
     assert_eq!(queued(&server).await, vec![("team".to_string(), "alert.raised".to_string())]);
@@ -140,8 +140,8 @@ async fn a_raised_alert_is_queued_with_it_and_reaches_the_channel() {
 
     // Sent once: the next tick finds nothing, and a second sweep over the same
     // silence queues nothing new.
-    assert_eq!(dispatch(&server, now + Duration::seconds(5)).await, Dispatched::default());
-    sweep(&server, now + Duration::minutes(5)).await;
+    assert_eq!(dispatch(&server, now + SignedDuration::from_secs(5)).await, Dispatched::default());
+    sweep(&server, now + SignedDuration::from_mins(5)).await;
     assert_eq!(queued(&server).await.len(), 1);
     assert_eq!(receiver.seen().len(), 1);
 
@@ -163,8 +163,8 @@ async fn a_destination_hears_only_what_it_subscribes_to_and_about_whom() {
 
     // Nobody is in Design yet, so the design channel hears nothing - not even
     // about somebody with no department at all.
-    let now = Utc::now();
-    last_seen(&server, "employee@example.test", now - Duration::hours(30)).await;
+    let now = Moment::now();
+    last_seen(&server, "employee@example.test", now - SignedDuration::from_hours(30)).await;
     sweep(&server, now).await;
     assert_eq!(queued(&server).await, vec![("everyone".to_string(), "alert.raised".to_string())]);
 
@@ -178,12 +178,12 @@ async fn a_destination_hears_only_what_it_subscribes_to_and_about_whom() {
         .execute(&server.pool)
         .await
         .unwrap();
-    let today = now.date_naive();
-    let started = now - Duration::hours(20);
+    let today = now.date();
+    let started = now - SignedDuration::from_hours(20);
     let (status, _) = server
         .post_day(
             &server.token,
-            json!({ "date": today.to_string(), "started_at": started.to_rfc3339(), "pauses": [], "tasks": [] }),
+            json!({ "date": today.to_string(), "started_at": started.rfc3339(), "pauses": [], "tasks": [] }),
         )
         .await;
     assert_eq!(status, StatusCode::OK);
@@ -204,14 +204,14 @@ async fn a_failing_receiver_is_retried_later_and_holds_its_later_events_back() {
 
     // Raised, then resolved before anything was delivered: two events queued
     // for one channel, in that order.
-    let now = Utc::now();
-    last_seen(&server, "employee@example.test", now - Duration::hours(30)).await;
+    let now = Moment::now();
+    last_seen(&server, "employee@example.test", now - SignedDuration::from_hours(30)).await;
     sweep(&server, now).await;
     last_seen(&server, "employee@example.test", now).await;
-    sweep(&server, now + Duration::minutes(5)).await;
+    sweep(&server, now + SignedDuration::from_mins(5)).await;
     assert_eq!(queued(&server).await.len(), 2);
 
-    let first = now + Duration::minutes(5);
+    let first = now + SignedDuration::from_mins(5);
     let done = dispatch(&server, first).await;
     assert_eq!(
         done,
@@ -231,10 +231,10 @@ async fn a_failing_receiver_is_retried_later_and_holds_its_later_events_back() {
     assert!(error.contains("503") && error.contains("down for maintenance"), "{error}");
 
     // Not due yet: nothing is sent.
-    assert_eq!(dispatch(&server, first + Duration::seconds(10)).await, Dispatched::default());
+    assert_eq!(dispatch(&server, first + SignedDuration::from_secs(10)).await, Dispatched::default());
 
     // Due: both go, in the order they happened.
-    let done = dispatch(&server, first + Duration::seconds(31)).await;
+    let done = dispatch(&server, first + SignedDuration::from_secs(31)).await;
     assert_eq!(done.delivered, 2, "{done:?}");
     let texts: Vec<String> = receiver.seen().iter().map(|seen| seen.json()["text"].as_str().unwrap().to_string()).collect();
     assert!(texts[1].starts_with("Needs attention:"), "{texts:?}");
@@ -252,8 +252,8 @@ async fn a_refusal_is_final_and_no_error_keeps_the_address() {
     let unreachable = Destination::parse("KASL_WEBHOOK_DOWN", "slack http://127.0.0.1:1/services/T0/B0/HOOKSECRET").unwrap();
     let server = server.with_webhooks(Webhooks::new(vec![refused, unreachable], None));
 
-    let now = Utc::now();
-    last_seen(&server, "employee@example.test", now - Duration::hours(30)).await;
+    let now = Moment::now();
+    last_seen(&server, "employee@example.test", now - SignedDuration::from_hours(30)).await;
     sweep(&server, now).await;
 
     let done = dispatch(&server, now).await;
@@ -305,7 +305,7 @@ async fn a_json_receiver_can_check_what_it_was_sent() {
     let (status, _, answer) = server.post_with_cookie("/api/v1/webhooks/payroll/test", cookie.as_deref(), json!({})).await;
     assert_eq!(status, StatusCode::ACCEPTED, "{answer}");
 
-    let now = Utc::now();
+    let now = Moment::now();
     assert_eq!(dispatch(&server, now).await.delivered, 1);
 
     let seen = &receiver.seen()[0];
@@ -347,8 +347,8 @@ async fn a_telegram_chat_is_posted_to_through_its_bot() {
         .with_telegram_api(&format!("http://{}", receiver.addr));
     let server = server.with_webhooks(Webhooks::new(vec![destination], None));
 
-    let now = Utc::now();
-    last_seen(&server, "employee@example.test", now - Duration::hours(30)).await;
+    let now = Moment::now();
+    last_seen(&server, "employee@example.test", now - SignedDuration::from_hours(30)).await;
     sweep(&server, now).await;
     assert_eq!(dispatch(&server, now).await.delivered, 1);
 
@@ -368,9 +368,9 @@ async fn acknowledging_tells_the_channel_who_looked() {
     let receiver = Receiver::start(&[]).await;
     let server = server.with_webhooks(Webhooks::new(vec![receiver.slack("KASL_WEBHOOK_TEAM", "")], None));
 
-    let now = Utc::now();
+    let now = Moment::now();
     server.add_admin("boss@example.test", "supersecret").await;
-    last_seen(&server, "employee@example.test", now - Duration::hours(30)).await;
+    last_seen(&server, "employee@example.test", now - SignedDuration::from_hours(30)).await;
     sweep(&server, now).await;
 
     let (_, cookie, _) = server.login("boss@example.test", "supersecret").await;
@@ -390,7 +390,7 @@ async fn acknowledging_tells_the_channel_who_looked() {
     // The condition ending later is still news for the channel, answered or
     // not: it was told the alert was raised and that somebody looked.
     last_seen(&server, "employee@example.test", now).await;
-    sweep(&server, now + Duration::minutes(5)).await;
+    sweep(&server, now + SignedDuration::from_mins(5)).await;
     let events: Vec<String> = queued(&server).await.into_iter().map(|(_, event)| event).collect();
     assert_eq!(events, ["alert.raised", "alert.acknowledged", "alert.resolved"]);
 
@@ -403,15 +403,15 @@ async fn a_day_is_announced_once_when_it_first_arrives_finished() {
     let receiver = Receiver::start(&[]).await;
     let server = server.with_webhooks(Webhooks::new(vec![receiver.slack("KASL_WEBHOOK_DAYS", "events=day.closed")], None));
 
-    let now = Utc::now();
-    let started = now - Duration::hours(9);
-    let date = started.date_naive().to_string();
-    let open = json!({ "date": date, "started_at": started.to_rfc3339(), "pauses": [], "tasks": [] });
+    let now = Moment::now();
+    let started = now - SignedDuration::from_hours(9);
+    let date = started.date().to_string();
+    let open = json!({ "date": date, "started_at": started.rfc3339(), "pauses": [], "tasks": [] });
     let closed = json!({
         "date": date,
-        "started_at": started.to_rfc3339(),
-        "ended_at": (now - Duration::hours(1)).to_rfc3339(),
-        "pauses": [{ "started_at": (started + Duration::hours(4)).to_rfc3339(), "ended_at": (started + Duration::hours(5)).to_rfc3339(), "duration_seconds": 3600 }],
+        "started_at": started.rfc3339(),
+        "ended_at": (now - SignedDuration::from_hours(1)).rfc3339(),
+        "pauses": [{ "started_at": (started + SignedDuration::from_hours(4)).rfc3339(), "ended_at": (started + SignedDuration::from_hours(5)).rfc3339(), "duration_seconds": 3600 }],
         "tasks": []
     });
 
@@ -420,11 +420,11 @@ async fn a_day_is_announced_once_when_it_first_arrives_finished() {
 
     // Next week's leave, recorded this morning.
     for ahead in 3..6 {
-        let noon = now + Duration::days(ahead);
+        let noon = now + Days(ahead);
         let leave = json!({
-            "date": noon.date_naive().to_string(),
-            "started_at": noon.to_rfc3339(),
-            "ended_at": noon.to_rfc3339(),
+            "date": noon.date().to_string(),
+            "started_at": noon.rfc3339(),
+            "ended_at": noon.rfc3339(),
             "kind": "vacation"
         });
         let (status, body) = server.post_day(&server.token, leave).await;
@@ -449,17 +449,17 @@ async fn a_day_is_announced_once_when_it_first_arrives_finished() {
     // so this is the case the id alone would announce twice: the day was
     // already closed, and a corrected close is not a second one.
     let mut corrected = closed;
-    corrected["ended_at"] = json!((now - Duration::minutes(30)).to_rfc3339());
+    corrected["ended_at"] = json!((now - SignedDuration::from_mins(30)).rfc3339());
     server.post_day(&server.token, corrected).await;
     assert_eq!(queued(&server).await.len(), 1, "a corrected end is not a new close");
 
     // A fortnight of backfill arrives after time offline. Those days were
     // finished long ago; announcing each now would be noise, not news.
-    let old = now - Duration::days(10);
+    let old = now - Days(10);
     let (status, _) = server
         .post_batch(
             &server.token,
-            json!([{ "date": old.date_naive().to_string(), "started_at": old.to_rfc3339(), "ended_at": (old + Duration::hours(8)).to_rfc3339(), "pauses": [], "tasks": [] }]),
+            json!([{ "date": old.date().to_string(), "started_at": old.rfc3339(), "ended_at": (old + SignedDuration::from_hours(8)).rfc3339(), "pauses": [], "tasks": [] }]),
         )
         .await;
     assert_eq!(status, StatusCode::OK);
@@ -474,8 +474,8 @@ async fn a_destination_removed_from_the_environment_is_given_up_on_in_writing() 
     let receiver = Receiver::start(&[]).await;
     let server = server.with_webhooks(Webhooks::new(vec![receiver.slack("KASL_WEBHOOK_TEAM", "")], None));
 
-    let now = Utc::now();
-    last_seen(&server, "employee@example.test", now - Duration::hours(30)).await;
+    let now = Moment::now();
+    last_seen(&server, "employee@example.test", now - SignedDuration::from_hours(30)).await;
     sweep(&server, now).await;
 
     // The operator removed the variable and restarted before it went out.

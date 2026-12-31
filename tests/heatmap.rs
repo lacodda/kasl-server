@@ -10,6 +10,7 @@
 mod support;
 
 use axum::http::StatusCode;
+use kasl_server::time::Moment;
 use serde_json::{Value, json};
 use support::TestServer;
 
@@ -170,8 +171,8 @@ async fn an_open_day_is_a_cell_with_no_hours() {
     let Some(server) = TestServer::start().await else { return };
     let team = team(&server).await;
 
-    let today = chrono::Utc::now().date_naive();
-    let month = today.format("%Y-%m").to_string();
+    let today = Moment::now().date();
+    let month = today.format("%Y-%m");
     let mut open = day(&today.to_string());
     open.as_object_mut().expect("an object").remove("ended_at");
     let (status, body) = server.post_day("inside-token", open).await;

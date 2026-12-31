@@ -9,7 +9,7 @@
 mod support;
 
 use axum::http::StatusCode;
-use chrono::{Duration, Utc};
+use kasl_server::time::{Days, Moment};
 use serde_json::{Value, json};
 use support::{TestDb, TestServer};
 
@@ -124,7 +124,7 @@ fn bearer(token: &str) -> String {
 }
 
 fn in_a_week() -> String {
-    (Utc::now().date_naive() + Duration::days(7)).to_string()
+    (Moment::now().date() + Days(7)).to_string()
 }
 
 #[tokio::test]
@@ -155,7 +155,7 @@ async fn a_manager_writes_on_a_day_and_the_person_reads_it() {
     assert_eq!(drill["notes"][0]["id"], note["id"]);
 
     // Outside the range, nothing: the notes are the range's, like the days.
-    let yesterday = (Utc::now().date_naive() - Duration::days(1)).to_string();
+    let yesterday = (Moment::now().date() - Days(1)).to_string();
     assert!(own_notes(&server, team.employee.as_deref(), &yesterday, &yesterday).await.is_empty());
 
     server.close().await;
@@ -255,7 +255,7 @@ async fn a_note_that_is_not_one_is_refused_with_the_reason() {
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert!(body["error"].as_str().unwrap().contains("1000"), "{body}");
 
-    let two_years = (Utc::now().date_naive() + Duration::days(730)).to_string();
+    let two_years = (Moment::now().date() + Days(730)).to_string();
     let (status, body) = write(&server, cookie, &team.inside_id, &two_years, "Approved.").await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
 
@@ -296,7 +296,7 @@ async fn a_withdrawn_note_loses_its_words_everywhere() {
         .post_with_header(
             "/api/v1/agent/heartbeat",
             Some(&bearer(INSIDE_TOKEN)),
-            json!({ "state": "working", "at": Utc::now().to_rfc3339() }),
+            json!({ "state": "working", "at": Moment::now().rfc3339() }),
         )
         .await;
     assert_eq!(

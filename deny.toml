@@ -12,14 +12,7 @@
 unmaintained = "workspace"
 yanked = "deny"
 # An advisory accepted on purpose goes here, with the reason next to it.
-ignore = [
-    # chrono is declared unmaintained, with no release to move to - a status,
-    # not a flaw: no vulnerability is known in it. Every date here stands on
-    # it: the sqlx columns, the agent's database through rusqlite, the
-    # workbooks, the API's payloads through serde. The way out is jiff, and it
-    # is a stage of its own, as it is across the line, not a line in an audit.
-    { id = "RUSTSEC-2026-0543", reason = "unmaintained, not vulnerable; the move to jiff is planned as a stage of its own" },
-]
+ignore = []
 
 [licenses]
 # Permissive licenses, and MPL-2.0, whose copyleft stops at the file it is in.

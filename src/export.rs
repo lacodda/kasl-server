@@ -22,12 +22,12 @@
 
 use std::collections::HashMap;
 
+use crate::time::{Date, Moment};
 use axum::{
     extract::{Query, State},
     http::{HeaderValue, header},
     response::{IntoResponse, Response},
 };
-use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
 use rust_decimal::{Decimal, RoundingStrategy, prelude::ToPrimitive};
 use rust_xlsxwriter::{DocProperties, Format, Workbook, Worksheet, XlsxError};
 use sqlx::PgPool;
@@ -73,8 +73,8 @@ enum Cell {
     Hours(i64),
     /// A share of a full day.
     Share(Decimal),
-    Date(NaiveDate),
-    Instant(DateTime<Utc>),
+    Date(Date),
+    Instant(Moment),
     Flag(bool),
     /// Nothing to say: an open day's total, a date with no record.
     Empty,
@@ -196,10 +196,10 @@ fn summary_table(members: &[Member]) -> Table {
 #[derive(Debug, sqlx::FromRow)]
 struct DayRow {
     user_id: Uuid,
-    date: NaiveDate,
+    date: Date,
     kind: WorkdayKind,
-    started_at: DateTime<Utc>,
-    ended_at: Option<DateTime<Utc>>,
+    started_at: Moment,
+    ended_at: Option<Moment>,
     worked_seconds: Option<i64>,
     paused_seconds: i64,
 }
@@ -230,8 +230,8 @@ async fn days_table(pool: &PgPool, members: &[Member], range: &Range) -> Result<
 
     // Looked up by person and date. A scan per date would be people x dates x
     // days, and a team's year is a hundred million comparisons.
-    let days: HashMap<(Uuid, NaiveDate), &DayRow> = days.iter().map(|day| ((day.user_id, day.date), day)).collect();
-    let reports: HashMap<(Uuid, NaiveDate), Status> = reports.iter().map(|report| ((report.user_id, report.date), report.status)).collect();
+    let days: HashMap<(Uuid, Date), &DayRow> = days.iter().map(|day| ((day.user_id, day.date), day)).collect();
+    let reports: HashMap<(Uuid, Date), Status> = reports.iter().map(|report| ((report.user_id, report.date), report.status)).collect();
 
     let mut rows = Vec::new();
     for member in members {
@@ -252,7 +252,7 @@ async fn days_table(pool: &PgPool, members: &[Member], range: &Range) -> Result<
                 rows.push(day_row(member, date, day, norm, report));
             }
 
-            let Some(next) = date.succ_opt() else { break };
+            let Some(next) = date.tomorrow() else { break };
             date = next;
         }
     }
@@ -264,7 +264,7 @@ async fn days_table(pool: &PgPool, members: &[Member], range: &Range) -> Result<
     })
 }
 
-fn day_row(member: &Member, date: NaiveDate, day: Option<&DayRow>, norm: i64, report: Option<Status>) -> Vec<Cell> {
+fn day_row(member: &Member, date: Date, day: Option<&DayRow>, norm: i64, report: Option<Status>) -> Vec<Cell> {
     let mut row = vec![
         Cell::Text(member.display_name.clone()),
         Cell::Text(member.email.clone()),
@@ -350,7 +350,7 @@ fn csv_field(cell: &Cell) -> String {
         Cell::Hours(seconds) => hours_text(*seconds),
         Cell::Share(share) => share.normalize().to_string(),
         Cell::Date(date) => date.to_string(),
-        Cell::Instant(instant) => instant.to_rfc3339_opts(SecondsFormat::Secs, true),
+        Cell::Instant(instant) => instant.to_the_second(),
         Cell::Flag(flag) => flag.to_string(),
         Cell::Empty => String::new(),
     }
@@ -423,13 +423,13 @@ fn to_xlsx(tables: &[Table], title: &str) -> Result<Vec<u8>, XlsxError> {
                         sheet.write_number_with_format(row, col, value.to_f64().unwrap_or(0.0), &share)?;
                     }
                     Cell::Date(value) => {
-                        sheet.write_date_with_format(row, col, value, &date)?;
+                        sheet.write_date_with_format(row, col, &value.to_jiff(), &date)?;
                     }
                     // A cell holds no zone. The header says UTC, and the value
                     // is the UTC wall clock - the date column beside it is the
                     // employee's own (ADR 0003).
                     Cell::Instant(value) => {
-                        sheet.write_datetime_with_format(row, col, value.naive_utc(), &instant)?;
+                        sheet.write_datetime_with_format(row, col, &value.utc(), &instant)?;
                     }
                     Cell::Flag(flag) => {
                         sheet.write_boolean(row, col, *flag)?;
@@ -628,7 +628,7 @@ mod tests {
 
     #[test]
     fn every_value_has_a_csv_form() {
-        let instant: DateTime<Utc> = "2026-10-07T12:03:09Z".parse().unwrap();
+        let instant: Moment = "2026-10-07T12:03:09Z".parse().unwrap();
         assert_eq!(csv_field(&Cell::Instant(instant)), "2026-10-07T12:03:09Z");
         assert_eq!(csv_field(&Cell::Date("2026-10-07".parse().unwrap())), "2026-10-07");
         assert_eq!(csv_field(&Cell::Share(Decimal::new(50, 2))), "0.5");

@@ -9,7 +9,7 @@
 mod support;
 
 use axum::http::StatusCode;
-use chrono::{DateTime, Duration, SecondsFormat, Utc};
+use kasl_server::time::{Moment, SignedDuration};
 use serde_json::{Value, json};
 use support::TestServer;
 use uuid::Uuid;
@@ -26,7 +26,7 @@ async fn pulse(server: &TestServer, token: &str) -> i64 {
         .post_with_header(
             "/api/v1/agent/heartbeat",
             Some(&bearer(token)),
-            json!({ "state": "working", "at": Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true) }),
+            json!({ "state": "working", "at": Moment::now().to_the_second() }),
         )
         .await;
     assert_eq!(status, StatusCode::ACCEPTED, "{body}");
@@ -63,7 +63,7 @@ async fn user_id(server: &TestServer, email: &str) -> Uuid {
         .expect("the fixture account should exist")
 }
 
-async fn sweep(server: &TestServer, now: DateTime<Utc>) -> kasl_server::alerts::Swept {
+async fn sweep(server: &TestServer, now: Moment) -> kasl_server::alerts::Swept {
     kasl_server::alerts::sweep(&server.pool, now, &kasl_server::webhooks::Webhooks::default())
         .await
         .expect("the sweep should run")
@@ -71,11 +71,11 @@ async fn sweep(server: &TestServer, now: DateTime<Utc>) -> kasl_server::alerts::
 
 /// Leaves a day open since `hours` ago, and makes the agent look alive - so
 /// the sweep raises `day_not_closed` and nothing else.
-async fn leave_a_day_open(server: &TestServer, token: &str, now: DateTime<Utc>, hours: i64) -> String {
-    let started = now - Duration::hours(hours);
-    let date = started.date_naive().to_string();
+async fn leave_a_day_open(server: &TestServer, token: &str, now: Moment, hours: i64) -> String {
+    let started = now - SignedDuration::from_hours(hours);
+    let date = started.date().to_string();
     let (status, body) = server
-        .post_day(token, json!({ "date": date, "started_at": started.to_rfc3339(), "pauses": [], "tasks": [] }))
+        .post_day(token, json!({ "date": date, "started_at": started.rfc3339(), "pauses": [], "tasks": [] }))
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     date
@@ -92,7 +92,7 @@ async fn employee_session(server: &TestServer) -> Option<String> {
 #[tokio::test]
 async fn an_open_day_reaches_the_agent_on_its_next_pulse() {
     let Some(server) = TestServer::start().await else { return };
-    let now = Utc::now();
+    let now = Moment::now();
 
     // Nothing yet. The seeded token's own "can now report as you" is not told
     // to the machine it is about.
@@ -138,7 +138,7 @@ async fn an_open_day_reaches_the_agent_on_its_next_pulse() {
 #[tokio::test]
 async fn one_alert_is_told_once() {
     let Some(server) = TestServer::start().await else { return };
-    let now = Utc::now();
+    let now = Moment::now();
     leave_a_day_open(&server, &server.token, now, 20).await;
 
     // Two sweeps: the second finds the alert open and raises nothing, so it
@@ -146,7 +146,7 @@ async fn one_alert_is_told_once() {
     // alert even when something does try, which is the race two overlapping
     // sweeps would run.
     sweep(&server, now).await;
-    sweep(&server, now + Duration::minutes(5)).await;
+    sweep(&server, now + SignedDuration::from_mins(5)).await;
     let alert: kasl_server::webhooks::AlertPayload = sqlx::query_as("SELECT id, rule, observed_seconds, against_seconds, subject_date, fired_at FROM alerts")
         .fetch_one(&server.pool)
         .await
@@ -169,20 +169,20 @@ async fn one_alert_is_told_once() {
 #[tokio::test]
 async fn a_notice_that_is_over_is_not_toasted_and_stays_in_the_inbox() {
     let Some(server) = TestServer::start().await else { return };
-    let now = Utc::now();
+    let now = Moment::now();
     let date = leave_a_day_open(&server, &server.token, now, 20).await;
     sweep(&server, now).await;
 
     // The close finally arrives, and the next sweep resolves the alert.
-    let started = now - Duration::hours(20);
+    let started = now - SignedDuration::from_hours(20);
     let (status, body) = server
         .post_day(
             &server.token,
-            json!({ "date": date, "started_at": started.to_rfc3339(), "ended_at": (started + Duration::hours(8)).to_rfc3339(), "pauses": [], "tasks": [] }),
+            json!({ "date": date, "started_at": started.rfc3339(), "ended_at": (started + SignedDuration::from_hours(8)).rfc3339(), "pauses": [], "tasks": [] }),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(sweep(&server, now + Duration::minutes(5)).await.resolved, 1);
+    assert_eq!(sweep(&server, now + SignedDuration::from_mins(5)).await.resolved, 1);
 
     assert_eq!(pulse(&server, &server.token).await, 0, "a resolved alert is not news");
     assert!(kinds(&queue(&server, &server.token).await).is_empty());
@@ -204,10 +204,10 @@ async fn a_notice_that_is_over_is_not_toasted_and_stays_in_the_inbox() {
 #[tokio::test]
 async fn an_agent_is_never_told_about_its_own_silence() {
     let Some(server) = TestServer::start().await else { return };
-    let now = Utc::now();
+    let now = Moment::now();
 
     sqlx::query("UPDATE agents SET last_seen_at = $1")
-        .bind(now - Duration::hours(30))
+        .bind(now - SignedDuration::from_hours(30))
         .execute(&server.pool)
         .await
         .unwrap();
@@ -235,7 +235,7 @@ async fn an_agent_is_never_told_about_its_own_silence() {
 #[tokio::test]
 async fn what_the_person_read_is_not_toasted_anywhere() {
     let Some(server) = TestServer::start().await else { return };
-    let now = Utc::now();
+    let now = Moment::now();
     leave_a_day_open(&server, &server.token, now, 20).await;
     sweep(&server, now).await;
 
@@ -259,7 +259,7 @@ async fn what_the_person_read_is_not_toasted_anywhere() {
 #[tokio::test]
 async fn a_cursor_never_moves_back_and_never_past_what_exists() {
     let Some(server) = TestServer::start().await else { return };
-    let now = Utc::now();
+    let now = Moment::now();
     leave_a_day_open(&server, &server.token, now, 20).await;
     sweep(&server, now).await;
     let first = queue(&server, &server.token).await["notifications"][0]["id"].as_i64().unwrap();
@@ -348,7 +348,7 @@ async fn each_machine_shows_a_notice_once_on_its_own_cursor() {
     let seen = queue(&server, &server.token).await["notifications"][0]["id"].as_i64().unwrap();
     ack(&server, &server.token, seen).await;
 
-    let now = Utc::now();
+    let now = Moment::now();
     leave_a_day_open(&server, &server.token, now, 20).await;
     sweep(&server, now).await;
 
@@ -427,7 +427,7 @@ async fn a_privacy_change_is_told_to_everybody_active_and_only_when_it_changes()
 async fn an_inbox_is_its_owners_alone() {
     let Some(server) = TestServer::start().await else { return };
     server.add_agent("other@example.test", "other-token").await;
-    let now = Utc::now();
+    let now = Moment::now();
     leave_a_day_open(&server, "other-token", now, 20).await;
     sweep(&server, now).await;
 
@@ -524,7 +524,7 @@ async fn alerts_standing_at_the_upgrade_are_told() {
         return;
     };
     let user = person_with_agent(&db, "upgraded@example.test", "upgrade-token").await;
-    let fired: DateTime<Utc> = "2026-09-24T09:30:00Z".parse().unwrap();
+    let fired: Moment = "2026-09-24T09:30:00Z".parse().unwrap();
     sqlx::query(
         "INSERT INTO alerts (user_id, rule, state, observed_seconds, against_seconds, subject_date, fired_at, acknowledged_at, resolved_at)
          VALUES ($1, 'day_not_closed', 'open',         61200, 57600, '2026-09-23', $2, NULL, NULL),

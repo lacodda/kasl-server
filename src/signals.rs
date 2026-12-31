@@ -21,13 +21,13 @@
 //! statistics are the part most worth testing, and logic inside a query can
 //! only be tested through a database.
 
+use crate::time::{Date, Days, Moment};
 use axum::{
     Json,
     extract::{Path, Query, State},
     http::StatusCode,
     response::IntoResponse,
 };
-use chrono::{Datelike, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -121,11 +121,11 @@ pub struct Signal {
 #[derive(Debug, Serialize)]
 pub struct Signals {
     /// The window the signals were computed over.
-    pub from: NaiveDate,
+    pub from: Date,
     /// The last day of the last **complete** week. The current week is never
     /// included: a Tuesday is not a short week, but it looks like one to
     /// arithmetic, and `declining` would fire on the whole team every Monday.
-    pub to: NaiveDate,
+    pub to: Date,
     pub signals: Vec<Signal>,
     /// People examined. `0 of 12` is a different message from "nothing wrong",
     /// and a screen that cannot tell them apart says the reassuring one.
@@ -136,7 +136,7 @@ pub struct Signals {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct TrendWeek {
     /// The Monday the week starts on.
-    pub week_start: NaiveDate,
+    pub week_start: Date,
     pub worked_seconds: i64,
     /// Days with a workday in that week. Zero says the silence is real rather
     /// than a week of very short days.
@@ -170,7 +170,7 @@ pub struct Trend {
 pub async fn team(State(state): State<AppState>, user: CurrentUser) -> Result<impl IntoResponse, ApiError> {
     require_manager_or_admin(&user)?;
 
-    let (from, to) = window(Utc::now().date_naive());
+    let (from, to) = window(Moment::now().date());
     let rows = weekly_totals(&state.pool, &user, None, from, to).await?;
     let people = rows.len() as i64;
 
@@ -191,7 +191,7 @@ pub async fn user_trend(
 ) -> Result<impl IntoResponse, ApiError> {
     require_manager_or_admin(&user)?;
 
-    let (from, to) = window(Utc::now().date_naive());
+    let (from, to) = window(Moment::now().date());
     let rows = weekly_totals(&state.pool, &user, Some(target), from, to).await?;
 
     // Not "no such user": a manager probing ids must not be able to tell an
@@ -223,10 +223,10 @@ pub struct TrendQuery {}
 /// Ends on the Sunday before the current week, so a partial week never enters
 /// the arithmetic. Separate from the handlers so "which weeks count" can be
 /// tested against a fixed date rather than against whatever day CI runs on.
-pub fn window(today: NaiveDate) -> (NaiveDate, NaiveDate) {
-    let this_monday = today - chrono::Duration::days(i64::from(today.weekday().num_days_from_monday()));
-    let last_sunday = this_monday - chrono::Duration::days(1);
-    let first_monday = this_monday - chrono::Duration::weeks(TREND_WEEKS);
+pub fn window(today: Date) -> (Date, Date) {
+    let this_monday = today.monday();
+    let last_sunday = this_monday - Days(1);
+    let first_monday = this_monday - Days::weeks(TREND_WEEKS);
     (first_monday, last_sunday)
 }
 
@@ -253,7 +253,7 @@ struct Person {
     /// The last date with a workday, at any time - not only inside the window,
     /// so "quiet since June" is measured from June rather than from the edge of
     /// the chart.
-    last_day: Option<NaiveDate>,
+    last_day: Option<Date>,
 }
 
 impl Person {
@@ -278,7 +278,7 @@ impl Person {
     }
 
     /// Every week in the window, including the ones with nothing in them.
-    fn filled_weeks(&self, from: NaiveDate, to: NaiveDate) -> Vec<TrendWeek> {
+    fn filled_weeks(&self, from: Date, to: Date) -> Vec<TrendWeek> {
         let mut weeks = Vec::new();
         let mut monday = from;
         while monday <= to {
@@ -289,13 +289,13 @@ impl Person {
                 days_recorded: recorded.map_or(0, |week| week.days_recorded),
                 days_away: recorded.map_or(0, |week| week.days_away),
             });
-            monday += chrono::Duration::weeks(1);
+            monday += Days::weeks(1);
         }
         weeks
     }
 
     /// What the server noticed about this person.
-    fn signals(&self, to: NaiveDate) -> Vec<Signal> {
+    fn signals(&self, to: Date) -> Vec<Signal> {
         let mut found = Vec::new();
 
         if let Some((weeks, from_seconds, to_seconds)) = self.declining() {
@@ -381,11 +381,11 @@ impl Person {
     /// Their own rhythm, not a fixed number: somebody who reports every day and
     /// somebody who files a week at a time are both normal, and one threshold
     /// for the two would either miss the first or nag the second.
-    fn quiet_for(&self, to: NaiveDate) -> Option<i64> {
+    fn quiet_for(&self, to: Date) -> Option<i64> {
         // Never reported at all is a different fact, and the dashboard already
         // has better words for it - "never reported", next to an agent count.
         let last_day = self.last_day?;
-        let days = (to - last_day).num_days();
+        let days = to.days_since(last_day);
 
         // The window closed on a Sunday, so a person who worked to the end of
         // the last week is already one or two days "quiet". Ten days means a
@@ -394,7 +394,7 @@ impl Person {
     }
 
     /// The last complete week, when it is far from this person's own median.
-    fn unusual_week(&self, to: NaiveDate) -> Option<(i64, i64)> {
+    fn unusual_week(&self, to: Date) -> Option<(i64, i64)> {
         let median = self.median()?;
 
         // The last week of the *window*, not the last week with data in it.
@@ -403,7 +403,7 @@ impl Person {
         // week nobody is thinking about. A live run found this: somebody who
         // stopped reporting was told their last week was short, when the week
         // in question had ended thirteen days earlier.
-        let last_monday = to - chrono::Duration::days(6);
+        let last_monday = to - Days(6);
         let last = self.weeks.iter().find(|week| week.week_start == last_monday)?;
 
         // A week with nothing in it is silence, and `no_data` is the signal
@@ -445,11 +445,11 @@ struct WeekRow {
     user_id: Uuid,
     display_name: String,
     department: Option<String>,
-    week_start: Option<NaiveDate>,
+    week_start: Option<Date>,
     worked_seconds: Option<i64>,
     days_recorded: Option<i64>,
     days_away: Option<i64>,
-    last_day: Option<NaiveDate>,
+    last_day: Option<Date>,
 }
 
 /// Loads weekly sums for everyone the reader may see, or for one person.
@@ -457,7 +457,7 @@ struct WeekRow {
 /// Grouped by week in the database and reasoned about in Rust: the grouping is
 /// what a database is for, and the statistics are what a test can only reach
 /// outside one.
-async fn weekly_totals(pool: &PgPool, reader: &CurrentUser, only: Option<Uuid>, from: NaiveDate, to: NaiveDate) -> Result<Vec<Person>, ApiError> {
+async fn weekly_totals(pool: &PgPool, reader: &CurrentUser, only: Option<Uuid>, from: Date, to: Date) -> Result<Vec<Person>, ApiError> {
     // `AssertSqlSafe` because the only interpolation is `VISIBLE_USERS`, a
     // constant in `admin`, and a fixed clause; every value is bound below.
     let one_person = if only.is_some() { "AND u.id = $5" } else { "" };
@@ -536,7 +536,7 @@ fn into_people(rows: Vec<WeekRow>) -> Vec<Person> {
 mod tests {
     use super::*;
 
-    fn date(text: &str) -> NaiveDate {
+    fn date(text: &str) -> Date {
         text.parse().expect("a test date")
     }
 
@@ -571,7 +571,7 @@ mod tests {
             .iter()
             .enumerate()
             .map(|(index, hours)| TrendWeek {
-                week_start: last - chrono::Duration::weeks((count - 1 - index) as i64),
+                week_start: last - Days::weeks((count - 1 - index) as i64),
                 worked_seconds: (hours * 3600.0) as i64,
                 days_recorded: if *hours > 0.0 || keep_zero_weeks { 5 } else { 0 },
                 days_away: 0,
@@ -586,7 +586,7 @@ mod tests {
             weeks,
             // Friday of the last week: someone who worked right up to the end
             // of the window, so `no_data` stays quiet unless a test says so.
-            last_day: Some(last + chrono::Duration::days(4)),
+            last_day: Some(last + Days(4)),
         }
     }
 
@@ -626,8 +626,8 @@ mod tests {
     }
 
     /// The Sunday the window closes on, for the tests that need it.
-    fn window_end() -> NaiveDate {
-        date(LAST_MONDAY) + chrono::Duration::days(6)
+    fn window_end() -> Date {
+        date(LAST_MONDAY) + Days(6)
     }
 
     #[test]
@@ -637,7 +637,7 @@ mod tests {
         let (from, to) = window(date("2026-09-02"));
         assert_eq!(to, date("2026-08-30"), "the Sunday before this week");
         assert_eq!(from, date("2026-06-08"), "twelve complete weeks back");
-        assert_eq!((to - from).num_days() + 1, TREND_WEEKS * 7);
+        assert_eq!(to.days_since(from) + 1, TREND_WEEKS * 7);
     }
 
     #[test]
@@ -746,7 +746,7 @@ mod tests {
     fn silence_is_measured_from_the_last_real_day() {
         let mut quiet = person_with(&[40.0, 40.0, 40.0, 40.0]);
         // Stopped reporting a fortnight before the window closed.
-        quiet.last_day = Some(window_end() - chrono::Duration::days(14));
+        quiet.last_day = Some(window_end() - Days(14));
         assert_eq!(quiet.quiet_for(window_end()), Some(14));
 
         // Someone who worked to the end of the window is not "quiet" just
@@ -799,7 +799,7 @@ mod tests {
         // for that. Calling it "unusual" as well would state one fact twice
         // and put the same person on the list under two headings.
         let mut stopped = person_with(&[40.0, 40.0, 40.0, 40.0, 0.0]);
-        stopped.last_day = Some(window_end() - chrono::Duration::days(11));
+        stopped.last_day = Some(window_end() - Days(11));
 
         assert_eq!(stopped.unusual_week(window_end()), None);
         let kinds: Vec<SignalKind> = stopped.signals(window_end()).into_iter().map(|signal| signal.kind).collect();
@@ -865,7 +865,7 @@ mod tests {
         // A gap drawn as a gap is the point of the chart. Dropping empty weeks
         // would close the hole up and make an absence look like continuity.
         let person = person_with(&[40.0, 0.0, 40.0]);
-        let weeks = person.filled_weeks(date(LAST_MONDAY) - chrono::Duration::weeks(2), date(LAST_MONDAY));
+        let weeks = person.filled_weeks(date(LAST_MONDAY) - Days::weeks(2), date(LAST_MONDAY));
 
         assert_eq!(weeks.len(), 3, "every week in the window, not only the worked ones");
         assert_eq!(weeks[1].worked_seconds, 0);

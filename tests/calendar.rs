@@ -9,6 +9,7 @@
 mod support;
 
 use axum::http::StatusCode;
+use kasl_server::time::Date;
 use serde_json::json;
 use support::TestServer;
 
@@ -582,7 +583,7 @@ async fn an_agent_that_never_heard_of_a_kind_still_uploads_a_worked_day() {
     assert_eq!(body["kind"], "work");
 
     let stored: String = sqlx::query_scalar("SELECT kind::text FROM workdays WHERE date = $1")
-        .bind(MONDAY.parse::<chrono::NaiveDate>().unwrap())
+        .bind(MONDAY.parse::<Date>().unwrap())
         .fetch_one(&server.pool)
         .await
         .expect("the day was stored");

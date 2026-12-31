@@ -21,13 +21,13 @@
 //! for - the same "emptiness lies by default" defect the privacy work fixed at
 //! ingest (ADR 0011).
 
+use crate::time::{Date, Moment};
 use axum::{
     Json,
     extract::{Path, Query, State},
     http::StatusCode,
     response::IntoResponse,
 };
-use chrono::{DateTime, NaiveDate, Utc};
 use serde::Serialize;
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -74,7 +74,7 @@ pub struct Member {
     pub paused_seconds: i64,
     /// The most recent date with a workday, so "no data" can be told from
     /// "nothing since the 12th".
-    pub last_day: Option<NaiveDate>,
+    pub last_day: Option<Date>,
     /// Whether a day is open right now on the employee's own calendar.
     pub day_open: bool,
     /// When any of this person's agents last delivered anything.
@@ -82,7 +82,7 @@ pub struct Member {
     /// The honest half of "who is working now": the server knows when it last
     /// heard from a machine, not whether someone is at it. Live status needs
     /// heartbeats, which is its own milestone.
-    pub last_seen_at: Option<DateTime<Utc>>,
+    pub last_seen_at: Option<Moment>,
     /// Live agent tokens. Zero explains a silent row without guessing.
     pub agents: i64,
     /// This person's share of a full day, as of the range's last date that
@@ -119,8 +119,8 @@ pub struct Member {
 /// The team's period.
 #[derive(Debug, Serialize)]
 pub struct Team {
-    pub from: NaiveDate,
-    pub to: NaiveDate,
+    pub from: Date,
+    pub to: Date,
     pub members: Vec<Member>,
     /// The level in force, so the dashboard can caveat its own figures the way
     /// the personal page does.
@@ -261,19 +261,18 @@ pub(crate) async fn members(pool: &PgPool, reader: Reader, range: &Range, only: 
 /// people already listed - the visibility rule was applied when they were
 /// selected, and re-deriving it here would be the second copy this module
 /// exists to avoid.
-async fn away_by_user(pool: &PgPool, members: &[Member], range: &Range) -> Result<Vec<(Uuid, NaiveDate)>, ApiError> {
+async fn away_by_user(pool: &PgPool, members: &[Member], range: &Range) -> Result<Vec<(Uuid, Date)>, ApiError> {
     if members.is_empty() {
         return Ok(Vec::new());
     }
     let ids: Vec<Uuid> = members.iter().map(|member| member.id).collect();
 
-    let rows: Vec<(Uuid, NaiveDate)> =
-        sqlx::query_as("SELECT user_id, date FROM workdays WHERE user_id = ANY($1) AND date BETWEEN $2 AND $3 AND kind <> 'work'")
-            .bind(&ids)
-            .bind(range.from)
-            .bind(range.to)
-            .fetch_all(pool)
-            .await?;
+    let rows: Vec<(Uuid, Date)> = sqlx::query_as("SELECT user_id, date FROM workdays WHERE user_id = ANY($1) AND date BETWEEN $2 AND $3 AND kind <> 'work'")
+        .bind(&ids)
+        .bind(range.from)
+        .bind(range.to)
+        .fetch_all(pool)
+        .await?;
 
     Ok(rows)
 }
@@ -282,7 +281,7 @@ async fn away_by_user(pool: &PgPool, members: &[Member], range: &Range) -> Resul
 ///
 /// Scoped to the people already listed, like the leave dates above: the
 /// visibility rule was applied when they were selected.
-async fn closed_on(pool: &PgPool, members: &[Member], date: NaiveDate) -> Result<Vec<Uuid>, ApiError> {
+async fn closed_on(pool: &PgPool, members: &[Member], date: Date) -> Result<Vec<Uuid>, ApiError> {
     if members.is_empty() {
         return Ok(Vec::new());
     }

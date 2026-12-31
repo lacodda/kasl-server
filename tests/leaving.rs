@@ -8,8 +8,8 @@
 mod support;
 
 use axum::http::StatusCode;
-use chrono::{DateTime, Days, NaiveDate, TimeDelta, Utc};
 use kasl_server::leaving::{Closed, close_accounts};
+use kasl_server::time::{Date, Days, Moment, SignedDuration};
 use serde_json::{Value, json};
 use support::TestServer;
 use uuid::Uuid;
@@ -24,7 +24,7 @@ struct Office {
     admin: String,
     leaver: Uuid,
     /// The first date they are not employed on: two weeks from now.
-    date: NaiveDate,
+    date: Date,
 }
 
 impl Office {
@@ -40,12 +40,12 @@ impl Office {
             .fetch_one(&server.pool)
             .await
             .unwrap();
-        let today: NaiveDate = sqlx::query_scalar("SELECT current_date").fetch_one(&server.pool).await.unwrap();
+        let today: Date = sqlx::query_scalar("SELECT current_date").fetch_one(&server.pool).await.unwrap();
         Some(Self {
             server,
             admin: admin.expect("a session"),
             leaver,
-            date: today + Days::new(14),
+            date: today + Days(14),
         })
     }
 
@@ -58,11 +58,11 @@ impl Office {
     }
 
     /// The pass, as it runs at noon UTC on `date`.
-    async fn pass_on(&self, date: NaiveDate) -> Closed {
+    async fn pass_on(&self, date: Date) -> Closed {
         self.pass_at(noon(date)).await
     }
 
-    async fn pass_at(&self, moment: DateTime<Utc>) -> Closed {
+    async fn pass_at(&self, moment: Moment) -> Closed {
         close_accounts(&self.server.pool, moment).await.expect("the pass runs")
     }
 
@@ -90,8 +90,8 @@ impl Office {
     }
 }
 
-fn noon(date: NaiveDate) -> DateTime<Utc> {
-    date.and_hms_opt(12, 0, 0).expect("noon").and_utc()
+fn noon(date: Date) -> Moment {
+    format!("{date}T12:00:00Z").parse().expect("noon")
 }
 
 #[tokio::test]
@@ -107,7 +107,7 @@ async fn an_account_works_through_the_last_day_and_is_switched_off_after_it() {
 
     // It is already the 20th at the server, and still the evening of the last
     // day west of it.
-    let closed = office.pass_at(noon(office.date) - TimeDelta::seconds(1)).await;
+    let closed = office.pass_at(noon(office.date) - SignedDuration::from_secs(1)).await;
     assert_eq!(closed, Closed::default());
     assert!(office.signs_in().await && office.sends_a_day().await, "the last day is still going somewhere");
 
@@ -150,7 +150,7 @@ async fn a_leaving_is_carried_out_once() {
     // Let back in by hand on the host, which writes no history: the version in
     // force still says they left.
     office.server.execute("UPDATE users SET active = true").await;
-    assert_eq!(office.pass_on(office.date + Days::new(1)).await, Closed::default());
+    assert_eq!(office.pass_on(office.date + Days(1)).await, Closed::default());
     assert!(office.signs_in().await);
 
     office.server.close().await;
@@ -161,12 +161,12 @@ async fn a_leaving_taken_back_or_moved_does_nothing_on_its_old_date() {
     let Some(office) = Office::open().await else { return };
     office.record(office.leaver, json!({ "effective_from": office.date, "employed": false })).await;
     // Staying a week longer: the old date is corrected, the new one recorded.
-    let later = office.date + Days::new(7);
+    let later = office.date + Days(7);
     office.record(office.leaver, json!({ "effective_from": office.date, "work_rate": 1 })).await;
     office.record(office.leaver, json!({ "effective_from": later, "employed": false })).await;
 
     for days in 0..7 {
-        assert_eq!(office.pass_on(office.date + Days::new(days)).await, Closed::default());
+        assert_eq!(office.pass_on(office.date + Days(days)).await, Closed::default());
     }
     assert!(office.signs_in().await && office.sends_a_day().await);
     assert_eq!(office.pass_on(later).await.accounts, [office.leaver]);
@@ -181,13 +181,13 @@ async fn a_server_that_was_down_over_the_day_reads_what_is_in_force_now() {
     office
         .record(
             office.leaver,
-            json!({ "effective_from": office.date + Days::new(5), "work_rate": 0.5, "note": "back, half time" }),
+            json!({ "effective_from": office.date + Days(5), "work_rate": 0.5, "note": "back, half time" }),
         )
         .await;
-    assert_eq!(office.pass_on(office.date + Days::new(5)).await, Closed::default(), "they are back by now");
+    assert_eq!(office.pass_on(office.date + Days(5)).await, Closed::default(), "they are back by now");
     assert!(office.signs_in().await);
     // And a week late is late, not never.
-    assert_eq!(office.pass_on(office.date + Days::new(4)).await.accounts, [office.leaver]);
+    assert_eq!(office.pass_on(office.date + Days(4)).await.accounts, [office.leaver]);
 
     office.server.close().await;
 }
@@ -206,9 +206,9 @@ async fn an_account_is_kept_on_when_that_is_what_was_said() {
     assert!(office.signs_in().await);
 
     // Recorded after the fact, the account is what the administrator made it.
-    let yesterday = office.date - Days::new(15);
+    let yesterday = office.date - Days(15);
     office.record(office.leaver, json!({ "effective_from": yesterday, "employed": false })).await;
-    assert_eq!(office.pass_on(office.date - Days::new(14)).await, Closed::default());
+    assert_eq!(office.pass_on(office.date - Days(14)).await, Closed::default());
     assert!(office.signs_in().await);
 
     office.server.close().await;
@@ -227,7 +227,7 @@ async fn an_account_switched_off_by_hand_before_its_day_is_not_switched_off_twic
     );
     // The leaving is spent all the same: brought back, they stay.
     office.switch(true).await;
-    assert_eq!(office.pass_on(office.date + Days::new(1)).await, Closed::default());
+    assert_eq!(office.pass_on(office.date + Days(1)).await, Closed::default());
     assert!(office.signs_in().await);
 
     office.server.close().await;
@@ -266,7 +266,7 @@ async fn the_only_administrator_is_never_locked_out() {
         .server
         .execute("UPDATE users SET role = 'admin' WHERE email = 'leaver@example.test'")
         .await;
-    assert_eq!(office.pass_on(office.date + Days::new(3)).await.accounts, [boss]);
+    assert_eq!(office.pass_on(office.date + Days(3)).await.accounts, [boss]);
 
     office.server.close().await;
 }

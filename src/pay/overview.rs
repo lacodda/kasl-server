@@ -12,12 +12,12 @@
 //! would write two entries per person every time the screen opened, and the
 //! log's answer to "who looked at my pay" would drown in page loads.
 
+use crate::time::Date;
 use axum::{
     Json,
     extract::{Query, State},
     response::IntoResponse,
 };
-use chrono::NaiveDate;
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -40,10 +40,10 @@ use crate::{
 /// Everybody's pay over a range.
 #[derive(Debug, Serialize)]
 pub struct Overview {
-    pub from: NaiveDate,
-    pub to: NaiveDate,
+    pub from: Date,
+    pub to: Date,
     /// The day "current" and "next" were read on.
-    pub as_of: NaiveDate,
+    pub as_of: Date,
     /// What the range came to for everybody, one entry per currency.
     pub totals: Vec<Total>,
     /// The same money read in the base currency; absent without one
@@ -71,7 +71,7 @@ pub struct PersonPay {
 
 /// The version that takes over next: of those starting after `today`, the one
 /// with the earliest start, as corrected.
-fn next_after(versions: &[Version], today: NaiveDate) -> Option<&Version> {
+fn next_after(versions: &[Version], today: Date) -> Option<&Version> {
     let start = versions.iter().map(|version| version.effective_from).filter(|start| *start > today).min()?;
     terms::in_force(versions, start)
 }
@@ -130,7 +130,7 @@ pub async fn show(State(state): State<AppState>, user: CurrentUser, Query(range)
 
 #[cfg(test)]
 mod tests {
-    use chrono::{DateTime, Utc};
+    use crate::time::Moment;
     use rust_decimal::Decimal;
 
     use super::*;
@@ -147,7 +147,7 @@ mod tests {
             note: None,
             recorded_by: Uuid::nil(),
             recorded_by_name: "books".to_string(),
-            recorded_at: DateTime::<Utc>::UNIX_EPOCH,
+            recorded_at: Moment::UNIX_EPOCH,
             overtime: Overtime::default(),
         }
     }

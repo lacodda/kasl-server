@@ -26,13 +26,13 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+use crate::time::Moment;
 use axum::{
     extract::{MatchedPath, Request, State},
     http::{Method, header},
     middleware::Next,
     response::{IntoResponse, Response},
 };
-use chrono::Utc;
 use prometheus_client::{
     encoding::{EncodeLabelSet, EncodeLabelValue, LabelValueEncoder, text},
     metrics::{counter::Counter, family::Family, gauge::Gauge, histogram::Histogram},
@@ -324,7 +324,7 @@ async fn scrape(pool: &PgPool, webhooks: &Webhooks) -> Registry {
                         })
                         .set(count);
                 }
-                let waited = queue.oldest_pending_at.map_or(0.0, |queued| (Utc::now() - queued).as_seconds_f64().max(0.0));
+                let waited = queue.oldest_pending_at.map_or(0.0, |queued| (Moment::now() - queued).as_secs_f64().max(0.0));
                 oldest
                     .get_or_create(&DestinationLabels {
                         destination: queue.destination,

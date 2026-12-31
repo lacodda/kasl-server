@@ -14,7 +14,7 @@
 //! serialization test below already holds the wire names to the contract.
 #![allow(dead_code)]
 
-use chrono::{DateTime, NaiveDate, Utc};
+use crate::time::{Date, Moment};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -44,8 +44,8 @@ pub struct User {
     pub role: UserRole,
     /// Deactivated accounts keep their history and stop being accepted.
     pub active: bool,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: Moment,
+    pub updated_at: Moment,
 }
 
 /// One installed kasl reporting on a user's behalf.
@@ -57,11 +57,11 @@ pub struct Agent {
     pub user_id: Uuid,
     pub name: String,
     /// Set when the token is withdrawn; the row and its data stay.
-    pub revoked_at: Option<DateTime<Utc>>,
+    pub revoked_at: Option<Moment>,
     /// Last accepted request, for "this agent went silent" signals.
-    pub last_seen_at: Option<DateTime<Utc>>,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub last_seen_at: Option<Moment>,
+    pub created_at: Moment,
+    pub updated_at: Moment,
 }
 
 /// A working day of one person.
@@ -71,18 +71,18 @@ pub struct Workday {
     pub user_id: Uuid,
     /// The employee's local calendar date, as the agent recorded it - not a
     /// date derived from `started_at` in whatever zone the server runs.
-    pub date: NaiveDate,
-    pub started_at: DateTime<Utc>,
+    pub date: Date,
+    pub started_at: Moment,
     /// `None` while the day is still open.
-    pub ended_at: Option<DateTime<Utc>>,
+    pub ended_at: Option<Moment>,
     /// How many times the day was interrupted, under a privacy level that does
     /// not store pauses one by one. `None` where the `Pause` rows answer this
     /// themselves (ADR 0011).
     pub paused_count: Option<i32>,
     /// Seconds paused in total, alongside `paused_count` and on the same terms.
     pub paused_seconds: Option<i32>,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: Moment,
+    pub updated_at: Moment,
 }
 
 /// An interruption inside a workday: detected idleness or a manual break.
@@ -90,9 +90,9 @@ pub struct Workday {
 pub struct Pause {
     pub id: Uuid,
     pub workday_id: Uuid,
-    pub started_at: DateTime<Utc>,
+    pub started_at: Moment,
     /// `None` while the pause is still running on the agent.
-    pub ended_at: Option<DateTime<Utc>>,
+    pub ended_at: Option<Moment>,
     /// Seconds. Stored rather than derived: the agent merges neighbouring
     /// pauses across a gap, so the duration is not always end minus start.
     pub duration_seconds: Option<i32>,
@@ -100,8 +100,8 @@ pub struct Pause {
     /// away and exempt from the short-pause thresholds.
     pub manual: bool,
     pub reason: Option<String>,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: Moment,
+    pub updated_at: Moment,
 }
 
 /// A task the employee logged for a day.
@@ -114,14 +114,14 @@ pub struct Task {
     /// The agent's `task_id`, tying the same work carried across several days.
     pub agent_group_id: i32,
     /// The employee's local date the task belongs to.
-    pub date: NaiveDate,
-    pub recorded_at: DateTime<Utc>,
+    pub date: Date,
+    pub recorded_at: Moment,
     pub name: String,
     pub comment: Option<String>,
     /// Percent complete, 0..=100.
     pub completeness: i16,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: Moment,
+    pub updated_at: Moment,
 }
 
 /// A label on tasks. Scoped to one user: vocabularies are personal.
@@ -131,8 +131,8 @@ pub struct Tag {
     pub user_id: Uuid,
     pub name: String,
     pub color: Option<String>,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: Moment,
+    pub updated_at: Moment,
 }
 
 #[cfg(test)]

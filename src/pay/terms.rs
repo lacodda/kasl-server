@@ -17,13 +17,13 @@
 
 use std::collections::HashMap;
 
+use crate::time::{Date, Moment};
 use axum::{
     Json,
     extract::{Path, State},
     http::StatusCode,
     response::IntoResponse,
 };
-use chrono::{DateTime, NaiveDate, Utc};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, PgPool};
@@ -77,7 +77,7 @@ pub struct Version {
     /// with the larger id is in force.
     pub id: i64,
     pub user_id: Uuid,
-    pub effective_from: NaiveDate,
+    pub effective_from: Date,
     pub basis: Basis,
     pub rate: Decimal,
     pub currency: String,
@@ -85,7 +85,7 @@ pub struct Version {
     pub recorded_by: Uuid,
     /// The recorder's display name, read with the version.
     pub recorded_by_name: String,
-    pub recorded_at: DateTime<Utc>,
+    pub recorded_at: Moment,
     /// What an hour beyond the ordinary pays under this version (ADR 0028).
     /// Part of the version, and as fixed as its rate.
     #[sqlx(flatten)]
@@ -96,7 +96,7 @@ impl Versioned for Version {
     fn id(&self) -> i64 {
         self.id
     }
-    fn effective_from(&self) -> NaiveDate {
+    fn effective_from(&self) -> Date {
         self.effective_from
     }
 }
@@ -106,7 +106,7 @@ impl Versioned for Version {
 /// Before the first version there are no terms, and that is answered as
 /// `None` - never as a zero rate, which would read as a person paid nothing
 /// rather than a person whose terms were never entered.
-pub fn in_force(versions: &[Version], date: NaiveDate) -> Option<&Version> {
+pub fn in_force(versions: &[Version], date: Date) -> Option<&Version> {
     history::in_force(versions, date)
 }
 
@@ -150,7 +150,7 @@ pub struct History {
     pub user_id: Uuid,
     /// The day each `state` was read on: the server's date, like every "today"
     /// on this server (ADR 0003).
-    pub as_of: NaiveDate,
+    pub as_of: Date,
     /// Latest start first; of two with one start, the later recorded first.
     pub versions: Vec<VersionView>,
 }
@@ -159,7 +159,7 @@ pub struct History {
 #[derive(Debug, Clone, Serialize)]
 pub struct VersionView {
     pub id: i64,
-    pub effective_from: NaiveDate,
+    pub effective_from: Date,
     pub basis: Basis,
     /// A decimal string: see [`Currencies::written`].
     pub rate: String,
@@ -168,13 +168,13 @@ pub struct VersionView {
     /// The overtime rules, each absent where the version has none.
     pub overtime: OvertimeWire,
     pub state: Standing,
-    pub recorded_at: DateTime<Utc>,
+    pub recorded_at: Moment,
     pub recorded_by: Recorder,
 }
 
 impl VersionView {
     /// `version` among the person's `versions`, as it stands on `today`.
-    pub fn of(version: &Version, versions: &[Version], today: NaiveDate, currencies: &Currencies) -> Self {
+    pub fn of(version: &Version, versions: &[Version], today: Date, currencies: &Currencies) -> Self {
         Self {
             id: version.id,
             effective_from: version.effective_from,
@@ -208,7 +208,7 @@ pub struct Recorder {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NewVersion {
-    pub effective_from: NaiveDate,
+    pub effective_from: Date,
     pub basis: Basis,
     /// A decimal string, like `"25.50"`. A JSON number is refused rather than
     /// read through a float.
@@ -225,7 +225,7 @@ pub struct NewVersion {
 /// A version checked and ready to write.
 #[derive(Debug, Clone)]
 pub struct Checked {
-    pub effective_from: NaiveDate,
+    pub effective_from: Date,
     pub basis: Basis,
     pub rate: Decimal,
     pub currency: Currency,
@@ -290,7 +290,7 @@ where
 ///
 /// Beside [`write`] rather than inside it: the demo's seed writes a history
 /// nobody was there to be told about.
-pub(super) async fn tell(conn: &mut PgConnection, user_id: Uuid, version: i64, effective_from: NaiveDate, by: &CurrentUser) -> Result<(), sqlx::Error> {
+pub(super) async fn tell(conn: &mut PgConnection, user_id: Uuid, version: i64, effective_from: Date, by: &CurrentUser) -> Result<(), sqlx::Error> {
     let (upcoming, corrects, recorded_by): (bool, bool, String) = sqlx::query_as(
         "SELECT $2 > current_date,
                 EXISTS (SELECT 1 FROM pay_terms WHERE user_id = $1 AND effective_from = $2 AND id < $3),
@@ -463,7 +463,7 @@ pub async fn record(
 mod tests {
     use super::*;
 
-    fn date(text: &str) -> NaiveDate {
+    fn date(text: &str) -> Date {
         text.parse().expect("a calendar date")
     }
 
@@ -478,7 +478,7 @@ mod tests {
             note: None,
             recorded_by: Uuid::nil(),
             recorded_by_name: "admin".to_string(),
-            recorded_at: DateTime::<Utc>::UNIX_EPOCH,
+            recorded_at: Moment::UNIX_EPOCH,
             overtime: Overtime::default(),
         }
     }

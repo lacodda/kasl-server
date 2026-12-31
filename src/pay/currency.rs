@@ -19,13 +19,13 @@
 
 use std::collections::BTreeMap;
 
+use crate::time::Moment;
 use axum::{
     Json,
     extract::{Path, State},
     http::StatusCode,
     response::IntoResponse,
 };
-use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
@@ -84,7 +84,7 @@ struct Own {
     places: i16,
     added_by: Uuid,
     added_by_name: String,
-    added_at: DateTime<Utc>,
+    added_at: Moment,
 }
 
 /// Every currency this installation can write money in, and the one it adds it
@@ -233,7 +233,7 @@ pub struct OwnView {
     /// Whether anything is written in it, or it is the base: then its places
     /// stay, and it cannot be removed.
     pub in_use: bool,
-    pub added_at: DateTime<Utc>,
+    pub added_at: Moment,
     pub added_by: Recorder,
 }
 

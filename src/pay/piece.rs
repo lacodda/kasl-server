@@ -25,13 +25,13 @@
 
 use std::collections::HashMap;
 
+use crate::time::{Date, Moment};
 use axum::{
     Json,
     extract::{Path, Query, State},
     http::StatusCode,
     response::IntoResponse,
 };
-use chrono::{DateTime, NaiveDate, Utc};
 use rust_decimal::{Decimal, RoundingStrategy};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
@@ -70,26 +70,26 @@ pub struct Rate {
     pub id: i64,
     pub user_id: Uuid,
     pub unit: String,
-    pub effective_from: NaiveDate,
+    pub effective_from: Date,
     pub rate: Decimal,
     pub currency: String,
     pub note: Option<String>,
     pub recorded_by: Uuid,
     pub recorded_by_name: String,
-    pub recorded_at: DateTime<Utc>,
+    pub recorded_at: Moment,
 }
 
 impl Versioned for Rate {
     fn id(&self) -> i64 {
         self.id
     }
-    fn effective_from(&self) -> NaiveDate {
+    fn effective_from(&self) -> Date {
         self.effective_from
     }
 }
 
 /// The version of `unit`'s rate in force on `date`, if any is.
-pub fn rate_on<'a>(rates: &'a [Rate], unit: &str, date: NaiveDate) -> Option<&'a Rate> {
+pub fn rate_on<'a>(rates: &'a [Rate], unit: &str, date: Date) -> Option<&'a Rate> {
     let of_unit: Vec<&Rate> = rates.iter().filter(|rate| rate.unit == unit).collect();
     history::in_force(&of_unit, date).copied()
 }
@@ -127,7 +127,7 @@ pub async fn rates_of(pool: &PgPool, user_id: Uuid) -> Result<Vec<Rate>, ApiErro
 #[serde(deny_unknown_fields)]
 pub struct NewRate {
     pub unit: String,
-    pub effective_from: NaiveDate,
+    pub effective_from: Date,
     /// A decimal string per unit, like `"12.50"`.
     pub rate: String,
     pub currency: String,
@@ -139,7 +139,7 @@ pub struct NewRate {
 #[derive(Debug, Clone)]
 pub struct CheckedRate {
     pub unit: String,
-    pub effective_from: NaiveDate,
+    pub effective_from: Date,
     pub rate: Decimal,
     pub currency: Currency,
     pub note: Option<String>,
@@ -184,7 +184,7 @@ where
 pub struct RateHistory {
     pub user_id: Uuid,
     /// The day each `state` was read on (ADR 0003).
-    pub as_of: NaiveDate,
+    pub as_of: Date,
     /// In the order of their names.
     pub units: Vec<UnitRates>,
 }
@@ -199,13 +199,13 @@ pub struct UnitRates {
 #[derive(Debug, Serialize)]
 pub struct RateView {
     pub id: i64,
-    pub effective_from: NaiveDate,
+    pub effective_from: Date,
     /// A decimal string, as rates are everywhere here.
     pub rate: String,
     pub currency: String,
     pub note: Option<String>,
     pub state: Standing,
-    pub recorded_at: DateTime<Utc>,
+    pub recorded_at: Moment,
     pub recorded_by: terms::Recorder,
 }
 
@@ -315,7 +315,7 @@ pub async fn record_rate(
 pub struct Entry {
     pub id: i64,
     pub user_id: Uuid,
-    pub date: NaiveDate,
+    pub date: Date,
     pub unit: String,
     pub quantity: Decimal,
     pub task_group: Option<i32>,
@@ -325,7 +325,7 @@ pub struct Entry {
     pub corrected_by: Option<i64>,
     pub recorded_by: Uuid,
     pub recorded_by_name: String,
-    pub recorded_at: DateTime<Utc>,
+    pub recorded_at: Moment,
 }
 
 impl Entry {
@@ -364,7 +364,7 @@ pub fn parse_quantity(text: &str) -> Result<Decimal, ApiError> {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NewEntry {
-    pub date: NaiveDate,
+    pub date: Date,
     pub unit: String,
     /// A decimal string, like `"3"` or `"2.5"`. `"0"` only in a correction,
     /// where it withdraws the entry corrected.
@@ -383,7 +383,7 @@ pub struct NewEntry {
 /// An entry checked and ready to write.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckedEntry {
-    pub date: NaiveDate,
+    pub date: Date,
     pub unit: String,
     pub quantity: Decimal,
     pub task: Option<i32>,
@@ -508,7 +508,7 @@ fn task_ref(group: Option<i32>, names: &HashMap<i32, String>) -> Option<TaskRef>
 #[derive(Debug, Serialize)]
 pub struct EntryView {
     pub id: i64,
-    pub date: NaiveDate,
+    pub date: Date,
     pub unit: String,
     /// A decimal string.
     pub quantity: String,
@@ -520,7 +520,7 @@ pub struct EntryView {
     pub corrected_by: Option<i64>,
     /// Whether it counts: not corrected, and not a withdrawal.
     pub counted: bool,
-    pub recorded_at: DateTime<Utc>,
+    pub recorded_at: Moment,
     pub recorded_by: terms::Recorder,
 }
 
@@ -549,8 +549,8 @@ impl EntryView {
 #[derive(Debug, Serialize)]
 pub struct Work {
     pub user_id: Uuid,
-    pub from: NaiveDate,
-    pub to: NaiveDate,
+    pub from: Date,
+    pub to: Date,
     /// Every entry dated in the range, corrected ones and withdrawals
     /// included, oldest first.
     pub entries: Vec<EntryView>,
@@ -719,7 +719,7 @@ pub enum PieceStatus {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Priced {
     pub entry: i64,
-    pub date: NaiveDate,
+    pub date: Date,
     pub unit: String,
     #[serde(with = "rust_decimal::serde::str")]
     pub quantity: Decimal,
@@ -769,7 +769,7 @@ pub fn price(entries: &[Entry], rates: &[Rate], currencies: &Currencies) -> Vec<
 #[derive(Debug, Serialize)]
 pub struct PieceView {
     pub entry: i64,
-    pub date: NaiveDate,
+    pub date: Date,
     pub unit: String,
     pub quantity: String,
     pub task: Option<TaskRef>,
@@ -812,7 +812,7 @@ fn round(amount: Decimal, minor: u32) -> Decimal {
 mod tests {
     use super::*;
 
-    fn date(text: &str) -> NaiveDate {
+    fn date(text: &str) -> Date {
         text.parse().expect("a test date")
     }
 
@@ -831,7 +831,7 @@ mod tests {
             note: None,
             recorded_by: Uuid::nil(),
             recorded_by_name: "admin".to_string(),
-            recorded_at: DateTime::<Utc>::UNIX_EPOCH,
+            recorded_at: Moment::UNIX_EPOCH,
         }
     }
 
@@ -848,7 +848,7 @@ mod tests {
             corrected_by: None,
             recorded_by: Uuid::nil(),
             recorded_by_name: "admin".to_string(),
-            recorded_at: DateTime::<Utc>::UNIX_EPOCH,
+            recorded_at: Moment::UNIX_EPOCH,
         }
     }
 

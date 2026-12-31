@@ -212,7 +212,7 @@ pub fn span(seconds: i64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use chrono::{NaiveDate, TimeZone, Utc};
+    use crate::time::{Date, Moment};
     use uuid::Uuid;
 
     use super::*;
@@ -237,12 +237,12 @@ mod tests {
             observed_seconds: seconds,
             against_seconds: Some(12 * 3600),
             subject_date: None,
-            fired_at: Utc.with_ymd_and_hms(2026, 9, 22, 10, 0, 0).unwrap(),
+            fired_at: "2026-09-22T10:00:00Z".parse().unwrap(),
         }
     }
 
-    fn now() -> chrono::DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 9, 22, 10, 0, 0).unwrap()
+    fn now() -> Moment {
+        "2026-09-22T10:00:00Z".parse().unwrap()
     }
 
     #[test]
@@ -293,7 +293,7 @@ mod tests {
     #[test]
     fn a_closed_day_says_its_hours_or_its_kind() {
         let webhooks = Webhooks::default();
-        let date = NaiveDate::from_ymd_opt(2026, 9, 21).unwrap();
+        let date = Date::new(2026, 9, 21).unwrap();
         let day = |kind, worked| DayPayload {
             date,
             kind,

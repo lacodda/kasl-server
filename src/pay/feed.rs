@@ -12,8 +12,8 @@
 
 use std::{collections::BTreeSet, fmt, str::FromStr, time::Duration};
 
+use crate::time::{Date, Days, Moment};
 use anyhow::{Context, Result, ensure};
-use chrono::{Days, NaiveDate, Utc};
 use rust_decimal::Decimal;
 use sqlx::PgPool;
 
@@ -29,15 +29,15 @@ const TIMEOUT: Duration = Duration::from_secs(60);
 
 /// How far back the first fetch goes at most: two years, which is a year of
 /// comparing with the year before.
-const FURTHEST_BACK_DAYS: u64 = 730;
+const FURTHEST_BACK_DAYS: i64 = 730;
 
 /// The most days asked for at once, so that a fetch interrupted halfway keeps
 /// what it had.
-const CHUNK_DAYS: u64 = 92;
+const CHUNK_DAYS: i64 = 92;
 
 /// A run of days a bank publishes nothing on. A first table this close to the
 /// first day wanted is not a gap: it is New Year.
-const QUIET_DAYS: u64 = 12;
+const QUIET_DAYS: i64 = 12;
 
 /// The pause between two requests to a bank that answers a day at a time.
 const COURTESY: Duration = Duration::from_millis(250);
@@ -109,7 +109,7 @@ impl FromStr for Bank {
 /// worth so much of the second.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Table {
-    pub date: NaiveDate,
+    pub date: Date,
     pub rates: Vec<(String, String, Decimal)>,
 }
 
@@ -137,7 +137,7 @@ impl Feed {
 
     /// Every table for the days `from..=to`, oldest first. Days a bank
     /// publishes nothing on have none.
-    async fn tables(&self, from: NaiveDate, to: NaiveDate) -> Result<Vec<Table>> {
+    async fn tables(&self, from: Date, to: Date) -> Result<Vec<Table>> {
         match self.bank {
             Bank::Ecb => {
                 let url = format!(
@@ -158,7 +158,7 @@ impl Feed {
                     // The table for a later day than asked would walk the wrong
                     // way for ever.
                     ensure!(table.date <= day, "asked for {day}, the Bank of Russia answered with {}", table.date);
-                    let Some(before) = table.date.pred_opt() else { break };
+                    let Some(before) = table.date.yesterday() else { break };
                     day = before;
                     if table.date >= from {
                         tables.push(table);
@@ -198,7 +198,7 @@ fn parse_ecb(body: &str) -> Result<Vec<Table>> {
     };
     let (currency, home, day, value) = (column("CURRENCY")?, column("CURRENCY_DENOM")?, column("TIME_PERIOD")?, column("OBS_VALUE")?);
 
-    let mut tables: std::collections::BTreeMap<NaiveDate, Table> = std::collections::BTreeMap::new();
+    let mut tables: std::collections::BTreeMap<Date, Table> = std::collections::BTreeMap::new();
     for line in lines {
         let cells: Vec<&str> = line.split(',').collect();
         let cell = |index: usize| cells.get(index).copied().with_context(|| format!("a line is cut short: {line:?}"));
@@ -207,7 +207,7 @@ fn parse_ecb(body: &str) -> Result<Vec<Table>> {
         if figure.is_empty() || figure == "NaN" {
             continue;
         }
-        let date: NaiveDate = cell(day)?.parse().with_context(|| format!("not a date in {line:?}"))?;
+        let date: Date = cell(day)?.parse().with_context(|| format!("not a date in {line:?}"))?;
         // Units of the currency to one of the bank's own.
         tables
             .entry(date)
@@ -221,7 +221,7 @@ fn parse_ecb(body: &str) -> Result<Vec<Table>> {
 /// Reads the Bank of Russia's answer: one day's table.
 fn parse_cbr(body: &str) -> Result<Table> {
     let date = between(body, "<ValCurs Date=\"", "\"").context("the answer carries no date")?;
-    let date = NaiveDate::parse_from_str(date, "%d.%m.%Y").with_context(|| format!("{date:?} is not a date"))?;
+    let date = Date::read("%d.%m.%Y", date).with_context(|| format!("{date:?} is not a date"))?;
     let mut rates = Vec::new();
     for quoted in body.split("<Valute ").skip(1) {
         let currency = between(quoted, "<CharCode>", "</CharCode>").context("a currency with no code")?;
@@ -269,23 +269,23 @@ fn decimal(text: &str) -> Result<Decimal> {
 /// The stretches of days to ask about, in the order to ask: from what is kept
 /// up to today, and then back from it to the first day wanted, each in chunks
 /// that leave no hole behind if the next one fails.
-fn missing(kept: Option<(NaiveDate, NaiveDate)>, wanted_from: NaiveDate, today: NaiveDate) -> Vec<(NaiveDate, NaiveDate)> {
+fn missing(kept: Option<(Date, Date)>, wanted_from: Date, today: Date) -> Vec<(Date, Date)> {
     let mut stretches = Vec::new();
     // Nothing yet: all of it is behind tomorrow, so the newest days come first
     // and the money of this month is readable before that of two years ago.
-    let (oldest, newest) = kept.unwrap_or((today + Days::new(1), today));
-    let mut from = newest + Days::new(1);
+    let (oldest, newest) = kept.unwrap_or((today + Days(1), today));
+    let mut from = newest + Days(1);
     while from <= today {
-        let to = (from + Days::new(CHUNK_DAYS - 1)).min(today);
+        let to = (from + Days(CHUNK_DAYS - 1)).min(today);
         stretches.push((from, to));
-        from = to + Days::new(1);
+        from = to + Days(1);
     }
-    if kept.is_none() || wanted_from + Days::new(QUIET_DAYS) < oldest {
-        let mut to = oldest - Days::new(1);
+    if kept.is_none() || wanted_from + Days(QUIET_DAYS) < oldest {
+        let mut to = oldest - Days(1);
         while to >= wanted_from {
-            let from = (to - Days::new(CHUNK_DAYS - 1)).max(wanted_from);
+            let from = (to - Days(CHUNK_DAYS - 1)).max(wanted_from);
             stretches.push((from, to));
-            to = from - Days::new(1);
+            to = from - Days(1);
         }
     }
     stretches
@@ -295,19 +295,19 @@ fn missing(kept: Option<(NaiveDate, NaiveDate)>, wanted_from: NaiveDate, today: 
 /// kept.
 ///
 /// `today` is the server's date, like every "today" here (ADR 0003).
-pub async fn fetch(pool: &PgPool, feed: &Feed, today: NaiveDate) -> Result<usize> {
+pub async fn fetch(pool: &PgPool, feed: &Feed, today: Date) -> Result<usize> {
     // The first day anybody's money is dated on, and the table in force on it,
     // which is an earlier day's. With no money there is nothing to convert,
     // and the last table is enough to show it works.
-    let first: Option<NaiveDate> = sqlx::query_scalar(
+    let first: Option<Date> = sqlx::query_scalar(
         "SELECT least((SELECT min(greatest(t.effective_from, (SELECT min(date) FROM workdays))) FROM pay_terms t),
                       (SELECT min(date) FROM piece_work),
                       (SELECT min(date) FROM adjustments))",
     )
     .fetch_one(pool)
     .await?;
-    let wanted_from = (first.unwrap_or(today).min(today) - Days::new(QUIET_DAYS)).max(today - Days::new(FURTHEST_BACK_DAYS));
-    let kept: (Option<NaiveDate>, Option<NaiveDate>) = sqlx::query_as("SELECT min(effective_from), max(effective_from) FROM exchange_rates WHERE source = $1")
+    let wanted_from = (first.unwrap_or(today).min(today) - Days(QUIET_DAYS)).max(today - Days(FURTHEST_BACK_DAYS));
+    let kept: (Option<Date>, Option<Date>) = sqlx::query_as("SELECT min(effective_from), max(effective_from) FROM exchange_rates WHERE source = $1")
         .bind(feed.bank.source())
         .fetch_one(pool)
         .await?;
@@ -331,7 +331,7 @@ async fn keep(pool: &PgPool, bank: Bank, tables: &[Table]) -> Result<usize> {
             rates.push(rate.round_dp(SCALE));
         }
     }
-    let kept: Vec<NaiveDate> = sqlx::query_scalar(
+    let kept: Vec<Date> = sqlx::query_scalar(
         "INSERT INTO exchange_rates (effective_from, currency, quote, rate, source)
          SELECT date, currency, quote, rate, $5
          FROM unnest($1::date[], $2::text[], $3::text[], $4::numeric[]) AS t (date, currency, quote, rate)
@@ -357,7 +357,7 @@ pub fn run(pool: PgPool, bank: Bank, recorder: std::sync::Arc<Recorder>) {
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             ticker.tick().await;
-            let fetched = fetch(&pool, &feed, Utc::now().date_naive()).await;
+            let fetched = fetch(&pool, &feed, Moment::now().date()).await;
             recorder.record_run(Task::RateFetch, fetched.is_ok());
             match fetched {
                 Ok(0) => {}
@@ -374,7 +374,7 @@ pub fn run(pool: PgPool, bank: Bank, recorder: std::sync::Arc<Recorder>) {
 mod tests {
     use super::*;
 
-    fn date(text: &str) -> NaiveDate {
+    fn date(text: &str) -> Date {
         text.parse().expect("a calendar date")
     }
 
@@ -437,7 +437,7 @@ mod tests {
         assert_eq!(all.first(), Some(&(date("2026-09-30"), today)));
         assert_eq!(all.last(), Some(&(date("2026-07-01"), date("2026-09-29"))));
         for pair in all.windows(2) {
-            assert_eq!(pair[1].1 + Days::new(1), pair[0].0, "each ends where the one before began: {all:?}");
+            assert_eq!(pair[1].1 + Days(1), pair[0].0, "each ends where the one before began: {all:?}");
         }
 
         // Up to date, and it reaches back far enough.

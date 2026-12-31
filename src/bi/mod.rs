@@ -23,11 +23,11 @@
 
 pub mod table;
 
+use crate::time::Moment;
 use axum::{
     extract::{Query, State},
     response::Response,
 };
-use chrono::{DateTime, Utc};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -137,7 +137,7 @@ struct Person {
     active: bool,
     department_id: Option<Uuid>,
     department: Option<String>,
-    created_at: DateTime<Utc>,
+    created_at: Moment,
 }
 
 async fn people(pool: &PgPool, reader: Reader) -> Result<Table<9>, ApiError> {
@@ -288,7 +288,7 @@ async fn earnings(pool: &PgPool, reader: Reader, range: &Range) -> Result<Table<
     let (figures, closed) = accrual::figures_for(pool, reader.user_id, range, &money.currencies).await?;
 
     let mut table = Table::new(EARNINGS);
-    for date in range.from.iter_days().take_while(|date| *date <= range.to) {
+    for date in range.from.through(range.to) {
         // The totals of the date alone: what a range comes to is the sum of
         // what its dates do, whichever range asks (ADR 0028).
         let (totals, _) = figures.within(date, date).totals(&money.currencies);

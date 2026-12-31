@@ -18,6 +18,7 @@
 //! can be read by anything, checked by eye, and streamed without holding the
 //! installation in memory.
 
+use crate::time::Moment;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use sqlx::{PgPool, Row, postgres::PgRow};
@@ -142,7 +143,7 @@ pub struct Header {
     pub schema_version: i64,
     /// The version that wrote it - for a human reading the file, not a check.
     pub server_version: String,
-    pub taken_at: chrono::DateTime<chrono::Utc>,
+    pub taken_at: Moment,
 }
 
 /// The marker every backup starts with.
@@ -164,7 +165,7 @@ pub async fn dump(pool: &PgPool, schema_version: i64, out: &mut impl Write) -> R
         format: FORMAT.to_string(),
         schema_version,
         server_version: env!("CARGO_PKG_VERSION").to_string(),
-        taken_at: chrono::Utc::now(),
+        taken_at: Moment::now(),
     };
     writeln!(out, "{}", serde_json::to_string(&header)?)?;
 
@@ -470,7 +471,7 @@ mod tests {
             format: FORMAT.to_string(),
             schema_version: 20260826000001,
             server_version: "0.14.0".to_string(),
-            taken_at: chrono::Utc::now(),
+            taken_at: Moment::now(),
         };
         let json = serde_json::to_string(&header).unwrap();
         let read: Header = serde_json::from_str(&json).unwrap();

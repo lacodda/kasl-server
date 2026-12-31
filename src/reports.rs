@@ -30,13 +30,13 @@
 
 use std::collections::BTreeMap;
 
+use crate::time::{Date, Moment};
 use axum::{
     Json,
     extract::{Path, State},
     http::StatusCode,
     response::IntoResponse,
 };
-use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, PgExecutor};
 use uuid::Uuid;
@@ -114,17 +114,17 @@ pub fn status(review: Option<Review>, changed: bool) -> Status {
 pub struct Report {
     pub id: Uuid,
     pub user_id: Uuid,
-    pub date: NaiveDate,
+    pub date: Date,
     pub status: Status,
-    pub submitted_at: DateTime<Utc>,
+    pub submitted_at: Moment,
     /// The figures as reported. Beside the day's own on the screen, so it can
     /// say "approved at 7.5 h, the day now comes to 7.8 h" rather than only
     /// that something moved.
     pub kind: WorkdayKind,
-    pub started_at: DateTime<Utc>,
-    pub ended_at: DateTime<Utc>,
+    pub started_at: Moment,
+    pub ended_at: Moment,
     pub worked_seconds: i64,
-    pub reviewed_at: Option<DateTime<Utc>>,
+    pub reviewed_at: Option<Moment>,
     /// Who answered, so a screen can name them. Absent once that account is
     /// gone from the installation.
     pub reviewer_id: Option<Uuid>,
@@ -137,14 +137,14 @@ pub struct Report {
 struct Row {
     id: Uuid,
     user_id: Uuid,
-    date: NaiveDate,
+    date: Date,
     kind: WorkdayKind,
-    started_at: DateTime<Utc>,
-    ended_at: DateTime<Utc>,
+    started_at: Moment,
+    ended_at: Moment,
     worked_seconds: i64,
-    submitted_at: DateTime<Utc>,
+    submitted_at: Moment,
     review: Option<Review>,
-    reviewed_at: Option<DateTime<Utc>>,
+    reviewed_at: Option<Moment>,
     reviewer_id: Option<Uuid>,
     reviewer: Option<String>,
     reason: Option<String>,
@@ -223,7 +223,7 @@ pub async fn for_people(executor: impl PgExecutor<'_>, user_ids: &[Uuid], range:
 }
 
 /// The newest report of one day, if it has any.
-async fn newest(conn: &mut PgConnection, user_id: Uuid, date: NaiveDate) -> Result<Option<Report>, sqlx::Error> {
+async fn newest(conn: &mut PgConnection, user_id: Uuid, date: Date) -> Result<Option<Report>, sqlx::Error> {
     let reports = for_range(&mut *conn, user_id, &Range { from: date, to: date }).await?;
     Ok(reports.into_iter().next())
 }
@@ -261,7 +261,7 @@ async fn require_approval(executor: impl PgExecutor<'_>) -> Result<(), ApiError>
 /// The day being reported.
 #[derive(Debug, Deserialize)]
 pub struct ReportRequest {
-    pub date: NaiveDate,
+    pub date: Date,
 }
 
 /// What reporting a day did.
@@ -282,7 +282,7 @@ pub struct Submitted {
 /// figures the day comes to now, and nobody sent it back, it is answered again
 /// rather than written again. An agent that lost the answer to the network
 /// retries without filling a manager's queue with copies.
-pub async fn submit(conn: &mut PgConnection, user_id: Uuid, date: NaiveDate) -> Result<Submitted, ApiError> {
+pub async fn submit(conn: &mut PgConnection, user_id: Uuid, date: Date) -> Result<Submitted, ApiError> {
     // The day is locked first, the way an upload locks it (`ingest`), so the
     // figures read below are the ones the report is written with - an upload
     // of the same day waits for this, or this waits for it.
@@ -298,7 +298,7 @@ pub async fn submit(conn: &mut PgConnection, user_id: Uuid, date: NaiveDate) -> 
         ));
     };
 
-    let (kind, started_at, ended_at, worked_seconds): (WorkdayKind, DateTime<Utc>, Option<DateTime<Utc>>, Option<i64>) =
+    let (kind, started_at, ended_at, worked_seconds): (WorkdayKind, Moment, Option<Moment>, Option<i64>) =
         sqlx::query_as("SELECT kind, started_at, ended_at, worked_seconds FROM workday_figures WHERE id = $1")
             .bind(workday)
             .fetch_one(&mut *conn)
@@ -392,7 +392,7 @@ impl From<&CurrentUser> for Reviewer {
 struct Candidate {
     id: Uuid,
     user_id: Uuid,
-    date: NaiveDate,
+    date: Date,
     kind: WorkdayKind,
     worked_seconds: i64,
     review: Option<Review>,
@@ -481,7 +481,7 @@ pub struct Refusal {
 pub struct Approved {
     pub id: Uuid,
     pub user_id: Uuid,
-    pub date: NaiveDate,
+    pub date: Date,
     pub email: String,
 }
 

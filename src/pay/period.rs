@@ -33,19 +33,19 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use crate::time::{Date, Days, Moment};
 use axum::{
     Json,
     extract::{Path, Query, State},
     http::StatusCode,
     response::IntoResponse,
 };
-use chrono::{DateTime, Datelike, Duration, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 use super::{
-    accrual::{self, Figures, NotAccrued, Total, first_of_month, last_of_month, monday_of},
+    accrual::{self, Figures, NotAccrued, Total},
     currency::Currencies,
     rates::{InBase, Money},
     terms::{Recorder, clean_note},
@@ -89,14 +89,14 @@ pub enum Kind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Schedule {
     pub kind: Kind,
-    pub from: NaiveDate,
+    pub from: Date,
 }
 
 /// A stretch of dates, both ends included.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Span {
-    pub starts_on: NaiveDate,
-    pub ends_on: NaiveDate,
+    pub starts_on: Date,
+    pub ends_on: Date,
 }
 
 impl Span {
@@ -116,26 +116,26 @@ impl Span {
 /// later: the first period after a change of kind, or after the first date of
 /// the schedule, may be short. Two weeks have no calendar boundary of their
 /// own, so they count from `first_open`.
-pub fn containing(kind: Kind, first_open: NaiveDate, date: NaiveDate) -> Span {
+pub fn containing(kind: Kind, first_open: Date, date: Date) -> Span {
     let (natural_start, ends_on) = match kind {
         Kind::Week => {
-            let monday = monday_of(date);
-            (monday, monday + Duration::days(6))
+            let monday = date.monday();
+            (monday, monday + Days(6))
         }
         Kind::TwoWeeks => {
-            let steps = (date - first_open).num_days().max(0) / 14;
-            let start = first_open + Duration::days(steps * 14);
-            (start, start + Duration::days(13))
+            let steps = date.days_since(first_open).max(0) / 14;
+            let start = first_open + Days(steps * 14);
+            (start, start + Days(13))
         }
         Kind::HalfMonth => {
-            let first = first_of_month(date);
+            let first = date.first_of_month();
             if date.day() <= 15 {
-                (first, first + Duration::days(14))
+                (first, first + Days(14))
             } else {
-                (first + Duration::days(15), last_of_month(date))
+                (first + Days(15), date.last_of_month())
             }
         }
-        Kind::Month => (first_of_month(date), last_of_month(date)),
+        Kind::Month => (date.first_of_month(), date.last_of_month()),
     };
     Span {
         starts_on: natural_start.max(first_open),
@@ -144,13 +144,13 @@ pub fn containing(kind: Kind, first_open: NaiveDate, date: NaiveDate) -> Span {
 }
 
 /// The open periods that overlap `from..=to`, oldest first.
-pub fn open_periods(kind: Kind, first_open: NaiveDate, from: NaiveDate, to: NaiveDate) -> Vec<Span> {
+pub fn open_periods(kind: Kind, first_open: Date, from: Date, to: Date) -> Vec<Span> {
     let mut periods = Vec::new();
     let mut date = from.max(first_open);
     while date <= to {
         let period = containing(kind, first_open, date);
         periods.push(period);
-        let Some(next) = period.ends_on.succ_opt() else { break };
+        let Some(next) = period.ends_on.tomorrow() else { break };
         date = next;
     }
     periods
@@ -161,7 +161,7 @@ pub async fn schedule<'c, E>(executor: E) -> Result<Option<Schedule>, sqlx::Erro
 where
     E: sqlx::PgExecutor<'c>,
 {
-    let (kind, from): (Option<Kind>, Option<NaiveDate>) = sqlx::query_as("SELECT pay_period, pay_periods_from FROM settings WHERE singleton")
+    let (kind, from): (Option<Kind>, Option<Date>) = sqlx::query_as("SELECT pay_period, pay_periods_from FROM settings WHERE singleton")
         .fetch_one(executor)
         .await?;
     Ok(kind.zip(from).map(|(kind, from)| Schedule { kind, from }))
@@ -173,14 +173,14 @@ where
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct Close {
     pub id: i64,
-    pub starts_on: NaiveDate,
-    pub ends_on: NaiveDate,
+    pub starts_on: Date,
+    pub ends_on: Date,
     pub closed_by: Uuid,
     pub closed_by_name: String,
-    pub closed_at: DateTime<Utc>,
+    pub closed_at: Moment,
     pub reopened_by: Option<Uuid>,
     pub reopened_by_name: Option<String>,
-    pub reopened_at: Option<DateTime<Utc>>,
+    pub reopened_at: Option<Moment>,
     pub reopen_reason: Option<String>,
 }
 
@@ -201,7 +201,7 @@ const CLOSE_FROM: &str = "FROM pay_period_closes c
          LEFT JOIN users o ON o.id = c.reopened_by";
 
 /// The closes in effect - not reopened - that overlap a range, oldest first.
-pub async fn closes_overlapping(pool: &PgPool, from: NaiveDate, to: NaiveDate) -> Result<Vec<Close>, ApiError> {
+pub async fn closes_overlapping(pool: &PgPool, from: Date, to: Date) -> Result<Vec<Close>, ApiError> {
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT {CLOSE_COLUMNS} {CLOSE_FROM}
          WHERE c.reopened_at IS NULL AND c.starts_on <= $2 AND c.ends_on >= $1
@@ -214,7 +214,7 @@ pub async fn closes_overlapping(pool: &PgPool, from: NaiveDate, to: NaiveDate) -
 }
 
 /// The reopened closes that overlap a range, newest first.
-async fn reopened_overlapping(pool: &PgPool, from: NaiveDate, to: NaiveDate) -> Result<Vec<Close>, ApiError> {
+async fn reopened_overlapping(pool: &PgPool, from: Date, to: Date) -> Result<Vec<Close>, ApiError> {
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT {CLOSE_COLUMNS} {CLOSE_FROM}
          WHERE c.reopened_at IS NOT NULL AND c.starts_on <= $2 AND c.ends_on >= $1
@@ -253,12 +253,12 @@ async fn close_by_id(pool: &PgPool, id: i64) -> Result<Option<Close>, ApiError> 
 
 /// The first date no close in effect covers: the day after the last close,
 /// or the schedule's first date when nothing is closed.
-fn first_open(schedule: Schedule, last: Option<&Close>) -> NaiveDate {
-    last.and_then(|close| close.ends_on.succ_opt()).unwrap_or(schedule.from)
+fn first_open(schedule: Schedule, last: Option<&Close>) -> Date {
+    last.and_then(|close| close.ends_on.tomorrow()).unwrap_or(schedule.from)
 }
 
 /// The last date closed, if any is.
-async fn closed_through<'c, E>(executor: E) -> Result<Option<NaiveDate>, sqlx::Error>
+async fn closed_through<'c, E>(executor: E) -> Result<Option<Date>, sqlx::Error>
 where
     E: sqlx::PgExecutor<'c>,
 {
@@ -274,7 +274,7 @@ where
 /// the entry it corrects. Called by every writer of the money's histories
 /// inside the transaction that writes, so a close cannot freeze a period
 /// between this check and the write.
-pub async fn require_open(tx: &mut Transaction<'_, Postgres>, dates: &[NaiveDate], what: &str) -> Result<(), ApiError> {
+pub async fn require_open(tx: &mut Transaction<'_, Postgres>, dates: &[Date], what: &str) -> Result<(), ApiError> {
     hold(tx).await?;
     let Some(through) = closed_through(&mut **tx).await? else { return Ok(()) };
     if let Some(date) = dates.iter().copied().filter(|date| *date <= through).min() {
@@ -363,7 +363,7 @@ async fn people_in(pool: &PgPool, span: Span) -> Result<Vec<Uuid>, ApiError> {
 /// Everybody whose accruals over a range can come to anything: what
 /// [`people_in`] finds, and whoever has figures frozen in a close it reaches
 /// into. Anybody else has nothing there, and need not be derived to find out.
-pub async fn people_with_money(pool: &PgPool, from: NaiveDate, to: NaiveDate) -> Result<HashSet<Uuid>, ApiError> {
+pub async fn people_with_money(pool: &PgPool, from: Date, to: Date) -> Result<HashSet<Uuid>, ApiError> {
     let mut people: HashSet<Uuid> = people_in(pool, Span { starts_on: from, ends_on: to }).await?.into_iter().collect();
     let frozen: Vec<Uuid> = sqlx::query_scalar(
         "SELECT DISTINCT f.user_id
@@ -387,9 +387,9 @@ pub struct ScheduleView {
     /// Absent until somebody with the finance privilege sets a schedule.
     pub kind: Option<Kind>,
     /// The first date of the first period.
-    pub from: Option<NaiveDate>,
+    pub from: Option<Date>,
     /// The last date closed; absent while nothing is.
-    pub closed_through: Option<NaiveDate>,
+    pub closed_through: Option<Date>,
 }
 
 async fn schedule_view(pool: &PgPool) -> Result<ScheduleView, ApiError> {
@@ -412,7 +412,7 @@ pub async fn show_schedule(State(state): State<AppState>, user: CurrentUser) -> 
 #[serde(deny_unknown_fields)]
 pub struct NewSchedule {
     pub kind: Kind,
-    pub from: NaiveDate,
+    pub from: Date,
 }
 
 /// Sets the schedule.
@@ -474,11 +474,11 @@ pub enum PeriodState {
 #[derive(Debug, Serialize)]
 pub struct CloseRef {
     pub id: i64,
-    pub starts_on: NaiveDate,
-    pub ends_on: NaiveDate,
-    pub closed_at: DateTime<Utc>,
+    pub starts_on: Date,
+    pub ends_on: Date,
+    pub closed_at: Moment,
     pub closed_by: Recorder,
-    pub reopened_at: Option<DateTime<Utc>>,
+    pub reopened_at: Option<Moment>,
 }
 
 impl CloseRef {
@@ -499,8 +499,8 @@ impl CloseRef {
 
 #[derive(Debug, Serialize)]
 pub struct PeriodView {
-    pub starts_on: NaiveDate,
-    pub ends_on: NaiveDate,
+    pub starts_on: Date,
+    pub ends_on: Date,
     pub state: PeriodState,
     /// The close in effect, for a closed period.
     pub close: Option<CloseRef>,
@@ -509,8 +509,8 @@ pub struct PeriodView {
 /// The period that closes next.
 #[derive(Debug, Serialize)]
 pub struct NextView {
-    pub starts_on: NaiveDate,
-    pub ends_on: NaiveDate,
+    pub starts_on: Date,
+    pub ends_on: Date,
     /// Whether it has ended, and so can be closed now.
     pub closable: bool,
 }
@@ -520,9 +520,9 @@ pub struct NextView {
 pub struct Periods {
     pub schedule: ScheduleView,
     /// The day each state was read on.
-    pub as_of: NaiveDate,
-    pub from: NaiveDate,
-    pub to: NaiveDate,
+    pub as_of: Date,
+    pub from: Date,
+    pub to: Date,
     /// Every period overlapping the range, oldest first.
     pub periods: Vec<PeriodView>,
     /// The next period to close, wherever it falls; absent without a schedule.
@@ -594,8 +594,8 @@ pub async fn list(State(state): State<AppState>, user: CurrentUser, Query(range)
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CloseRequest {
-    pub starts_on: NaiveDate,
-    pub ends_on: NaiveDate,
+    pub starts_on: Date,
+    pub ends_on: Date,
 }
 
 /// The period that closes next, when a schedule is set: the one starting the
@@ -624,7 +624,7 @@ pub struct Closed {
 /// deduction in it gets their figures frozen; a day still open is frozen as
 /// open, earning nothing, and what it earns once it ends is shown beside the
 /// frozen figures, never added to them.
-pub async fn close_next(pool: &PgPool, closed_by: Uuid, expected: Span, today: NaiveDate) -> Result<Closed, ApiError> {
+pub async fn close_next(pool: &PgPool, closed_by: Uuid, expected: Span, today: Date) -> Result<Closed, ApiError> {
     let mut tx = pool.begin().await?;
     lock_alone(&mut tx).await?;
 
@@ -643,11 +643,7 @@ pub async fn close_next(pool: &PgPool, closed_by: Uuid, expected: Span, today: N
     if next.ends_on >= today {
         return Err(ApiError::new(
             StatusCode::CONFLICT,
-            format!(
-                "the period ends on {}: it can be closed from {}",
-                next.ends_on,
-                next.ends_on + Duration::days(1)
-            ),
+            format!("the period ends on {}: it can be closed from {}", next.ends_on, next.ends_on + Days(1)),
         ));
     }
 
@@ -819,7 +815,7 @@ pub struct Person {
 
 #[derive(Debug, Serialize)]
 pub struct Reopened {
-    pub at: DateTime<Utc>,
+    pub at: Moment,
     pub by: Recorder,
     pub reason: String,
 }
@@ -828,9 +824,9 @@ pub struct Reopened {
 #[derive(Debug, Serialize)]
 pub struct CloseView {
     pub id: i64,
-    pub starts_on: NaiveDate,
-    pub ends_on: NaiveDate,
-    pub closed_at: DateTime<Utc>,
+    pub starts_on: Date,
+    pub ends_on: Date,
+    pub closed_at: Moment,
     pub closed_by: Recorder,
     /// Absent while the close is in effect.
     pub reopened: Option<Reopened>,
@@ -932,7 +928,7 @@ async fn detail(pool: &PgPool, id: i64) -> Result<CloseView, ApiError> {
 mod tests {
     use super::*;
 
-    fn date(text: &str) -> NaiveDate {
+    fn date(text: &str) -> Date {
         text.parse().expect("a test date")
     }
 
@@ -992,7 +988,7 @@ mod tests {
             let periods = open_periods(kind, first_open, date("2025-12-01"), date("2026-12-31"));
             assert_eq!(periods[0].starts_on, first_open, "{kind:?}: nothing before the first open date");
             for pair in periods.windows(2) {
-                assert_eq!(pair[0].ends_on + Duration::days(1), pair[1].starts_on, "{kind:?}");
+                assert_eq!(pair[0].ends_on + Days(1), pair[1].starts_on, "{kind:?}");
                 assert!(pair[1].starts_on <= pair[1].ends_on);
             }
             assert!(periods.last().unwrap().ends_on >= date("2026-12-31"), "{kind:?}");
@@ -1017,7 +1013,7 @@ mod tests {
             ends_on: date("2026-10-31"),
             closed_by: Uuid::nil(),
             closed_by_name: "admin".to_string(),
-            closed_at: DateTime::<Utc>::UNIX_EPOCH,
+            closed_at: Moment::UNIX_EPOCH,
             reopened_by: None,
             reopened_by_name: None,
             reopened_at: None,

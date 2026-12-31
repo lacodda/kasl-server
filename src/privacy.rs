@@ -11,8 +11,8 @@
 //! the day is written, so it never reaches the database or a backup - the
 //! promise is about the disk, not about what a screen chooses to show.
 
+use crate::time::Moment;
 use axum::{Json, extract::State, http::StatusCode, response::IntoResponse};
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::PgExecutor;
 
@@ -144,7 +144,7 @@ pub struct Manifest {
     /// What changing the level does - and does not do - to what is already
     /// stored. The hopeful reading is the wrong one.
     pub on_change: &'static str,
-    pub updated_at: Option<DateTime<Utc>>,
+    pub updated_at: Option<Moment>,
 }
 
 /// One kind of data the server holds.
@@ -453,7 +453,7 @@ pub fn summary_for(level: PrivacyLevel) -> &'static str {
 }
 
 /// Builds the manifest for a level.
-pub fn manifest(level: PrivacyLevel, updated_at: Option<DateTime<Utc>>, webhooks: &Webhooks) -> Manifest {
+pub fn manifest(level: PrivacyLevel, updated_at: Option<Moment>, webhooks: &Webhooks) -> Manifest {
     Manifest {
         level,
         summary: summary_for(level),
@@ -496,7 +496,7 @@ pub async fn show_to_agent(State(state): State<AppState>, _agent: AuthenticatedA
 }
 
 async fn current(state: &AppState) -> Result<Manifest, ApiError> {
-    let row: (PrivacyLevel, DateTime<Utc>) = sqlx::query_as("SELECT privacy_level, updated_at FROM settings WHERE singleton")
+    let row: (PrivacyLevel, Moment) = sqlx::query_as("SELECT privacy_level, updated_at FROM settings WHERE singleton")
         .fetch_one(&state.pool)
         .await?;
     let mut manifest = manifest(row.0, Some(row.1), &state.webhooks);

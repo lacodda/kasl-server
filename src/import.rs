@@ -12,8 +12,8 @@
 //! import states it, and the choice is theirs to make and to get wrong (ADR
 //! 0003, ADR 0006).
 
+use crate::time::{Date, LocalTime, Moment, Offset};
 use anyhow::{Context, Result, bail};
-use chrono::{DateTime, FixedOffset, NaiveDate, NaiveDateTime, TimeZone};
 use rusqlite::Connection;
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -26,9 +26,9 @@ const AGENT_TIME_FORMAT: &str = "%Y-%m-%d %H:%M:%S";
 /// One workday as it appears in the agent's database.
 #[derive(Debug)]
 pub struct AgentDay {
-    pub date: NaiveDate,
-    pub start: NaiveDateTime,
-    pub end: Option<NaiveDateTime>,
+    pub date: Date,
+    pub start: LocalTime,
+    pub end: Option<LocalTime>,
     pub pauses: Vec<AgentPause>,
     pub tasks: Vec<AgentTask>,
     /// What kind of day it was. Always `Work` when read from an agent's
@@ -41,8 +41,8 @@ pub struct AgentDay {
 
 #[derive(Debug)]
 pub struct AgentPause {
-    pub start: NaiveDateTime,
-    pub end: Option<NaiveDateTime>,
+    pub start: LocalTime,
+    pub end: Option<LocalTime>,
     pub duration_seconds: Option<i32>,
     /// True for a break the employee entered by hand. In the agent these live
     /// in a separate `breaks` table; here they are pauses with a flag, which is
@@ -55,7 +55,7 @@ pub struct AgentPause {
 pub struct AgentTask {
     pub agent_task_id: i32,
     pub agent_group_id: i32,
-    pub recorded_at: NaiveDateTime,
+    pub recorded_at: LocalTime,
     pub name: String,
     pub comment: Option<String>,
     pub completeness: i16,
@@ -224,7 +224,7 @@ fn read_workdays(connection: &Connection, summary: &mut ImportSummary) -> Result
     Ok(days)
 }
 
-fn read_pauses(connection: &Connection, summary: &mut ImportSummary) -> Result<Vec<(NaiveDate, AgentPause)>> {
+fn read_pauses(connection: &Connection, summary: &mut ImportSummary) -> Result<Vec<(Date, AgentPause)>> {
     let mut statement = connection.prepare("SELECT start, end, duration FROM pauses ORDER BY start")?;
     let rows = statement.query_map([], |row| {
         Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?, row.get::<_, Option<i32>>(2)?))
@@ -238,7 +238,7 @@ fn read_pauses(connection: &Connection, summary: &mut ImportSummary) -> Result<V
             continue;
         };
         pauses.push((
-            start.date(),
+            Date::from(start.date()),
             AgentPause {
                 start,
                 end: end.as_deref().and_then(|end| parse_time(end).ok()),
@@ -256,7 +256,7 @@ fn read_pauses(connection: &Connection, summary: &mut ImportSummary) -> Result<V
 ///
 /// Missing in databases from before the agent's migration 6, so a failure to
 /// read it is not a failure to import: an older file simply has no breaks.
-fn read_breaks(connection: &Connection, summary: &mut ImportSummary) -> Result<Vec<(NaiveDate, AgentPause)>> {
+fn read_breaks(connection: &Connection, summary: &mut ImportSummary) -> Result<Vec<(Date, AgentPause)>> {
     let Ok(mut statement) = connection.prepare("SELECT date, start_time, end_time, duration, reason FROM breaks ORDER BY start_time") else {
         return Ok(Vec::new());
     };
@@ -293,7 +293,7 @@ fn read_breaks(connection: &Connection, summary: &mut ImportSummary) -> Result<V
     Ok(breaks)
 }
 
-fn read_tasks(connection: &Connection, summary: &mut ImportSummary) -> Result<Vec<(NaiveDate, AgentTask)>> {
+fn read_tasks(connection: &Connection, summary: &mut ImportSummary) -> Result<Vec<(Date, AgentTask)>> {
     // `deleted_at` arrived in the agent's migration 4; older files lack the
     // column, so the query that filters on it is tried first and the plain one
     // is the fallback.
@@ -333,7 +333,7 @@ fn read_tasks(connection: &Connection, summary: &mut ImportSummary) -> Result<Ve
             continue;
         };
         tasks.push((
-            recorded_at.date(),
+            Date::from(recorded_at.date()),
             AgentTask {
                 agent_task_id,
                 // The agent stores 0 for "belongs to itself"; the server stores
@@ -352,16 +352,16 @@ fn read_tasks(connection: &Connection, summary: &mut ImportSummary) -> Result<Ve
     Ok(tasks)
 }
 
-fn parse_date(raw: &str) -> Result<NaiveDate> {
-    NaiveDate::parse_from_str(raw.trim(), "%Y-%m-%d").with_context(|| format!("not a date: {raw}"))
+fn parse_date(raw: &str) -> Result<Date> {
+    raw.parse().with_context(|| format!("not a date: {raw}"))
 }
 
-fn parse_time(raw: &str) -> Result<NaiveDateTime> {
+fn parse_time(raw: &str) -> Result<LocalTime> {
     let raw = raw.trim();
-    NaiveDateTime::parse_from_str(raw, AGENT_TIME_FORMAT)
+    LocalTime::strptime(AGENT_TIME_FORMAT, raw)
         // Some rows carry fractional seconds, depending on how they were
         // written; accept both rather than dropping the day over a decimal.
-        .or_else(|_| NaiveDateTime::parse_from_str(raw, "%Y-%m-%d %H:%M:%S%.f"))
+        .or_else(|_| LocalTime::strptime("%Y-%m-%d %H:%M:%S%.f", raw))
         .with_context(|| format!("not a timestamp: {raw}"))
 }
 
@@ -370,7 +370,7 @@ fn parse_time(raw: &str) -> Result<NaiveDateTime> {
 /// The range exists for the employee who changed time zones mid-history: one
 /// run per stretch, each with the offset that stretch was recorded in. Both
 /// ends are optional, and an absent one means "no bound on that side".
-pub fn within(days: Vec<AgentDay>, since: Option<NaiveDate>, until: Option<NaiveDate>) -> Vec<AgentDay> {
+pub fn within(days: Vec<AgentDay>, since: Option<Date>, until: Option<Date>) -> Vec<AgentDay> {
     days.into_iter()
         .filter(|day| since.is_none_or(|since| day.date >= since) && until.is_none_or(|until| day.date <= until))
         .collect()
@@ -381,13 +381,12 @@ pub fn within(days: Vec<AgentDay>, since: Option<NaiveDate>, until: Option<Naive
 /// A fixed offset, not a zone: there is nothing in the file to say which of two
 /// possible offsets a given day was recorded in, so one is chosen for all of
 /// them and stated plainly in the output (ADR 0006).
-pub fn at_offset(time: NaiveDateTime, offset: FixedOffset) -> DateTime<FixedOffset> {
-    // `LocalResult` cannot be ambiguous for a fixed offset: it has no
-    // transitions. The single mapping is always there.
-    offset
-        .from_local_datetime(&time)
-        .single()
-        .expect("a fixed offset maps every local time exactly once")
+///
+/// Every local time is one moment at a fixed offset, which has no transitions
+/// to be ambiguous in. Only the last day of the calendar has none, and a
+/// database that names it is a damaged one.
+pub fn at_offset(time: LocalTime, offset: Offset) -> Result<Moment> {
+    Moment::at(time, offset).with_context(|| format!("{time} is past the end of the calendar"))
 }
 
 /// Writes the days into the server's tables, as the given user.
@@ -395,7 +394,7 @@ pub fn at_offset(time: NaiveDateTime, offset: FixedOffset) -> DateTime<FixedOffs
 /// Each day is its own transaction, matching the batch upload: an import of a
 /// year that fails on day 200 leaves 199 days imported, and running it again
 /// is safe because a re-imported day replaces itself.
-pub async fn write_days(pool: &PgPool, user_id: Uuid, days: &[AgentDay], offset: FixedOffset) -> Result<usize> {
+pub async fn write_days(pool: &PgPool, user_id: Uuid, days: &[AgentDay], offset: Offset) -> Result<usize> {
     let mut written = 0;
 
     for day in days {
@@ -414,7 +413,7 @@ pub async fn write_days(pool: &PgPool, user_id: Uuid, days: &[AgentDay], offset:
 /// that must survive failing halfway. The demo has the opposite need - a
 /// person's whole history in one commit, because four thousand commits is
 /// the difference between a demo that opens in seconds and one that does not.
-pub async fn write_day(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, user_id: Uuid, day: &AgentDay, offset: FixedOffset) -> Result<()> {
+pub async fn write_day(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, user_id: Uuid, day: &AgentDay, offset: Offset) -> Result<()> {
     let workday_id: Uuid = sqlx::query_scalar(
         "INSERT INTO workdays (user_id, date, started_at, ended_at, kind) VALUES ($1, $2, $3, $4, $5)
          ON CONFLICT (user_id, date) DO UPDATE SET started_at = EXCLUDED.started_at, ended_at = EXCLUDED.ended_at, kind = EXCLUDED.kind
@@ -422,8 +421,8 @@ pub async fn write_day(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, user_id: 
     )
     .bind(user_id)
     .bind(day.date)
-    .bind(at_offset(day.start, offset))
-    .bind(day.end.map(|end| at_offset(end, offset)))
+    .bind(at_offset(day.start, offset)?)
+    .bind(day.end.map(|end| at_offset(end, offset)).transpose()?)
     .bind(day.kind)
     .fetch_one(&mut **tx)
     .await
@@ -436,8 +435,8 @@ pub async fn write_day(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, user_id: 
     for pause in &day.pauses {
         sqlx::query("INSERT INTO pauses (workday_id, started_at, ended_at, duration_seconds, manual, reason) VALUES ($1, $2, $3, $4, $5, $6)")
             .bind(workday_id)
-            .bind(at_offset(pause.start, offset))
-            .bind(pause.end.map(|end| at_offset(end, offset)))
+            .bind(at_offset(pause.start, offset)?)
+            .bind(pause.end.map(|end| at_offset(end, offset)).transpose()?)
             .bind(pause.duration_seconds)
             .bind(pause.manual)
             .bind(pause.reason.as_deref())
@@ -461,7 +460,7 @@ pub async fn write_day(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, user_id: 
         .bind(task.agent_task_id)
         .bind(task.agent_group_id)
         .bind(day.date)
-        .bind(at_offset(task.recorded_at, offset))
+        .bind(at_offset(task.recorded_at, offset)?)
         .bind(task.name.trim())
         .bind(task.comment.as_deref())
         .bind(task.completeness)
@@ -507,7 +506,7 @@ mod tests {
     #[test]
     fn reads_the_agents_timestamp_format() {
         let time = parse_time("2026-08-14 09:12:00").expect("the agent's own format must parse");
-        assert_eq!(time.to_string(), "2026-08-14 09:12:00");
+        assert_eq!(time.to_string(), "2026-08-14T09:12:00");
 
         // Written by some paths with a fraction; the day should not be lost.
         assert!(parse_time("2026-08-14 09:12:00.123").is_ok());
@@ -519,11 +518,11 @@ mod tests {
     #[test]
     fn the_operators_offset_makes_the_instant_absolute() {
         let time = parse_time("2026-08-14 09:12:00").unwrap();
-        let offset = FixedOffset::east_opt(-3 * 3600).unwrap();
+        let offset = Offset::constant(-3);
 
-        let instant = at_offset(time, offset);
-        assert_eq!(instant.to_rfc3339(), "2026-08-14T09:12:00-03:00");
-        assert_eq!(instant.naive_utc().to_string(), "2026-08-14 12:12:00", "09:12-03:00 is 12:12 UTC");
+        let moment = at_offset(time, offset).unwrap();
+        assert_eq!(moment.to_string(), "2026-08-14T12:12:00Z", "09:12-03:00 is 12:12 UTC");
+        assert_eq!(moment.local(offset), time);
     }
 
     #[test]
@@ -531,10 +530,17 @@ mod tests {
         // The reason the argument is required rather than defaulted: the same
         // text becomes a different instant, and only the operator knows which.
         let time = parse_time("2026-08-14 09:12:00").unwrap();
-        let west = at_offset(time, FixedOffset::east_opt(-3 * 3600).unwrap());
-        let east = at_offset(time, FixedOffset::east_opt(5 * 3600).unwrap());
+        let west = at_offset(time, Offset::constant(-3)).unwrap();
+        let east = at_offset(time, Offset::constant(5)).unwrap();
 
-        assert_ne!(west.naive_utc(), east.naive_utc());
-        assert_eq!(east.naive_utc().to_string(), "2026-08-14 04:12:00");
+        assert_ne!(west, east);
+        assert_eq!(east.to_string(), "2026-08-14T04:12:00Z");
+    }
+
+    #[test]
+    fn a_time_past_the_end_of_the_calendar_is_refused_by_name() {
+        let time = parse_time("9999-12-31 23:59:59").unwrap();
+        let refused = at_offset(time, Offset::constant(-3)).unwrap_err().to_string();
+        assert!(refused.contains("9999-12-31T23:59:59"), "{refused}");
     }
 }

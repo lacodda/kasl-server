@@ -25,8 +25,8 @@
 //! The server writes the sentence. An agent older than a kind shows the words
 //! and is right; one that knows the kind can act on the fields beside them.
 
+use crate::time::{Date, Moment};
 use axum::{Json, extract::State, http::StatusCode, response::IntoResponse};
-use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
@@ -110,7 +110,7 @@ pub struct PrivacyFact {
 pub struct NoteFact {
     pub id: Uuid,
     /// The person's local date the note is written on.
-    pub date: NaiveDate,
+    pub date: Date,
     /// Who wrote it, as they were named when the person was told.
     pub author: String,
     /// The words. **Never stored in the payload**: the note's own row is the
@@ -125,7 +125,7 @@ pub struct NoteFact {
 /// One reported day an approval covered, with the figure it was approved at.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReportedDay {
-    pub date: NaiveDate,
+    pub date: Date,
     pub kind: WorkdayKind,
     pub worked_seconds: i64,
 }
@@ -149,7 +149,7 @@ pub struct ApprovedFact {
 pub struct ReturnedFact {
     /// The report, so a reader can find it.
     pub id: Uuid,
-    pub date: NaiveDate,
+    pub date: Date,
     /// Who returned it, as they were named when the person was told.
     pub reviewer: String,
     /// Why. **Never stored in the payload**: the report holds the only copy,
@@ -195,7 +195,7 @@ pub struct PayTermsFact {
     /// The version, as `/me/pay-terms` lists it.
     pub version: i64,
     /// The first date it applies to.
-    pub effective_from: NaiveDate,
+    pub effective_from: Date,
     /// Whether that date had not come yet when the person was told. Stored:
     /// which tense the sentence takes is a fact of the day it was said on.
     pub upcoming: bool,
@@ -414,7 +414,7 @@ pub struct Notification {
     /// The order it was said in, and what a reader acknowledges up to.
     pub id: i64,
     pub kind: NotificationKind,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Moment,
     /// The sentence, written here so every reader says the same one - and an
     /// agent that has never heard of `kind` still has something true to show.
     pub title: String,
@@ -423,7 +423,7 @@ pub struct Notification {
     /// or the note it announced was withdrawn. A notice that is over is kept,
     /// and shown as over, rather than removed - "your manager was told on
     /// Monday" stays a fact after Tuesday fixes it.
-    pub withdrawn_at: Option<DateTime<Utc>>,
+    pub withdrawn_at: Option<Moment>,
     /// Whether the person has seen it.
     pub read: bool,
     /// Where to look in the web UI, when the installation knows its address
@@ -438,9 +438,9 @@ pub struct Notification {
 struct Row {
     id: i64,
     kind: NotificationKind,
-    created_at: DateTime<Utc>,
+    created_at: Moment,
     payload: sqlx::types::Json<Facts>,
-    withdrawn_at: Option<DateTime<Utc>>,
+    withdrawn_at: Option<Moment>,
     read: bool,
     /// The words of the note a `note.added` announces, read from the note
     /// itself. Null for every other kind, and for a note withdrawn.
@@ -909,7 +909,7 @@ pub async fn read(State(state): State<AppState>, user: CurrentUser, Json(through
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::NaiveDate;
+    use crate::time::Date;
 
     fn alert(rule: AlertRule, observed: i64, against: Option<i64>, date: Option<&str>) -> Facts {
         Facts {
@@ -918,7 +918,7 @@ mod tests {
                 rule,
                 observed_seconds: observed,
                 against_seconds: against,
-                subject_date: date.map(|date| date.parse::<NaiveDate>().unwrap()),
+                subject_date: date.map(|date| date.parse::<Date>().unwrap()),
                 fired_at: "2026-09-22T10:00:00Z".parse().unwrap(),
             }),
             ..Facts::default()

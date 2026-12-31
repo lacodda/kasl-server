@@ -45,7 +45,7 @@ use axum::{
 };
 use std::collections::HashMap;
 
-use chrono::{Datelike, Duration, NaiveDate};
+use crate::time::{Date, Days, Moment};
 use rust_decimal::{Decimal, RoundingStrategy};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
@@ -75,7 +75,7 @@ const SECONDS_PER_HOUR: i64 = 3600;
 /// rest of the server reads for it (`workday_figures`, ADR 0023).
 #[derive(Debug, Clone, Copy)]
 pub struct Worked {
-    pub date: NaiveDate,
+    pub date: Date,
     pub kind: WorkdayKind,
     /// `None` while the day is open: it has no total yet, and so earns
     /// nothing yet.
@@ -175,7 +175,7 @@ pub enum Status {
 /// One date's accrual.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DayAccrual {
-    pub date: NaiveDate,
+    pub date: Date,
     pub kind: WorkdayKind,
     /// A date the calendar asks nothing of: a weekend not moved into the week,
     /// a holiday.
@@ -213,28 +213,6 @@ pub struct Inputs<'a> {
     pub currencies: &'a Currencies,
 }
 
-/// The Monday of a date's week. Weeks run Monday to Sunday here, as they do
-/// on every screen of this server.
-pub fn monday_of(date: NaiveDate) -> NaiveDate {
-    date - Duration::days(i64::from(date.weekday().num_days_from_monday()))
-}
-
-/// The first day of a date's month.
-pub fn first_of_month(date: NaiveDate) -> NaiveDate {
-    date.with_day(1).expect("every month has a first day")
-}
-
-/// The last day of a date's month.
-pub fn last_of_month(date: NaiveDate) -> NaiveDate {
-    let first = first_of_month(date);
-    let next = if first.month() == 12 {
-        NaiveDate::from_ymd_opt(first.year() + 1, 1, 1)
-    } else {
-        NaiveDate::from_ymd_opt(first.year(), first.month() + 1, 1)
-    };
-    next.and_then(|next| next.pred_opt()).unwrap_or(NaiveDate::MAX)
-}
-
 /// A salary's month so far: the exact amount its dates earned, and what that
 /// came to rounded. Keyed by the month and the version, so a raise in the
 /// middle of a month rounds each part on its own.
@@ -253,10 +231,10 @@ pub fn accrue(inputs: &Inputs, days: &[Worked]) -> Vec<DayAccrual> {
 
     let mut running = Running::new();
     let mut accrued = Vec::with_capacity(days.len());
-    for week in days.chunk_by(|a, b| monday_of(a.date) == monday_of(b.date)) {
-        let monday = monday_of(week[0].date);
-        let sunday = monday + Duration::days(6);
-        let away: Vec<NaiveDate> = week.iter().filter(|day| !day.kind.owes_the_norm()).map(|day| day.date).collect();
+    for week in days.chunk_by(|a, b| a.date.monday() == b.date.monday()) {
+        let monday = week[0].date.monday();
+        let sunday = monday + Days(6);
+        let away: Vec<Date> = week.iter().filter(|day| !day.kind.owes_the_norm()).map(|day| day.date).collect();
         let week_norm = inputs.norm.for_range(inputs.calendar, monday, sunday, &away);
 
         // Ordinary seconds worked earlier in the week: what a weekly threshold
@@ -325,7 +303,7 @@ fn accrue_day(inputs: &Inputs, day: &Worked, week_norm: i64, ordinary_before: i6
                 daily_lines(&stretches, worked, day_seconds, version.rate, minor)
             }
             Basis::Monthly => {
-                let (first, last) = (first_of_month(day.date), last_of_month(day.date));
+                let (first, last) = (day.date.first_of_month(), day.date.last_of_month());
                 let month = Month {
                     seconds: inputs.calendar.norm_seconds_over(first, last, standard_hours, work_rate),
                     installation_seconds: inputs.calendar.norm_seconds_over(first, last, standard_hours, Decimal::ONE),
@@ -628,8 +606,8 @@ impl Figures {
     }
 
     /// What of these is dated in `from..=to`.
-    pub fn within(&self, from: NaiveDate, to: NaiveDate) -> Figures {
-        let inside = |date: NaiveDate| date >= from && date <= to;
+    pub fn within(&self, from: Date, to: Date) -> Figures {
+        let inside = |date: Date| date >= from && date <= to;
         Figures {
             days: self.days.iter().filter(|day| inside(day.date)).cloned().collect(),
             pieces: self.pieces.iter().filter(|piece| inside(piece.date)).cloned().collect(),
@@ -639,7 +617,7 @@ impl Figures {
 
     /// Every amount here with its date and currency, a deduction below zero:
     /// what a conversion reads.
-    pub fn dated_amounts(&self) -> Vec<(NaiveDate, &str, Decimal)> {
+    pub fn dated_amounts(&self) -> Vec<(Date, &str, Decimal)> {
         let days = self
             .days
             .iter()
@@ -715,8 +693,8 @@ impl Figures {
 #[derive(Debug, Serialize)]
 pub struct Accruals {
     pub user_id: Uuid,
-    pub from: NaiveDate,
-    pub to: NaiveDate,
+    pub from: Date,
+    pub to: Date,
     /// Every stored day in the range, oldest first: the basis.
     pub days: Vec<DayView>,
     /// Every counted entry of piecework dated in the range, oldest first: a
@@ -741,7 +719,7 @@ pub struct Accruals {
 
 #[derive(Debug, Serialize)]
 pub struct DayView {
-    pub date: NaiveDate,
+    pub date: Date,
     pub kind: WorkdayKind,
     pub rest_day: bool,
     pub worked_seconds: Option<i64>,
@@ -769,7 +747,7 @@ pub struct LineView {
 #[derive(Debug, Serialize)]
 pub struct AdjustmentView {
     pub id: i64,
-    pub date: NaiveDate,
+    pub date: Date,
     pub kind: adjustment::Kind,
     /// A decimal string, always positive: the kind says which way it goes.
     pub amount: String,
@@ -781,9 +759,9 @@ pub struct AdjustmentView {
 #[derive(Debug, Serialize)]
 pub struct ClosedPeriod {
     pub id: i64,
-    pub starts_on: NaiveDate,
-    pub ends_on: NaiveDate,
-    pub closed_at: chrono::DateTime<chrono::Utc>,
+    pub starts_on: Date,
+    pub ends_on: Date,
+    pub closed_at: Moment,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -975,9 +953,9 @@ impl Ledger {
         // on the days before it in its month, and a date must earn the same
         // whichever range asks for it. The calendar covers whole months, which
         // a salary is a share of.
-        let first = monday_of(first_of_month(range.from));
-        let last = monday_of(range.to) + Duration::days(6);
-        let rows: Vec<(NaiveDate, WorkdayKind, Option<i64>)> = sqlx::query_as(
+        let first = range.from.first_of_month().monday();
+        let last = range.to.monday() + Days(6);
+        let rows: Vec<(Date, WorkdayKind, Option<i64>)> = sqlx::query_as(
             "SELECT date, kind, worked_seconds FROM workday_figures
              WHERE user_id = $1 AND date BETWEEN $2 AND $3
              ORDER BY date",
@@ -992,7 +970,7 @@ impl Ledger {
                 .into_iter()
                 .map(|(date, kind, worked_seconds)| Worked { date, kind, worked_seconds })
                 .collect(),
-            calendar: Calendar::load(pool, first_of_month(first), last_of_month(last)).await?,
+            calendar: Calendar::load(pool, first.first_of_month(), last.last_of_month()).await?,
             norm: Norm::load(pool, user_id).await?,
             versions: terms::versions_of(pool, user_id).await?,
         })
@@ -1030,7 +1008,7 @@ pub async fn derive(pool: &PgPool, user_id: Uuid, range: &Range, currencies: &Cu
 }
 
 /// The parts of `range` no close covers, oldest first.
-fn open_parts(range: &Range, closed: &[(NaiveDate, NaiveDate)]) -> Vec<Range> {
+fn open_parts(range: &Range, closed: &[(Date, Date)]) -> Vec<Range> {
     let mut parts = Vec::new();
     let mut from = range.from;
     for &(starts_on, ends_on) in closed {
@@ -1038,12 +1016,9 @@ fn open_parts(range: &Range, closed: &[(NaiveDate, NaiveDate)]) -> Vec<Range> {
             continue;
         }
         if starts_on > from {
-            parts.push(Range {
-                from,
-                to: starts_on - Duration::days(1),
-            });
+            parts.push(Range { from, to: starts_on - Days(1) });
         }
-        match ends_on.succ_opt() {
+        match ends_on.tomorrow() {
             Some(next) => from = from.max(next),
             None => return parts,
         }
@@ -1070,7 +1045,7 @@ pub async fn figures_for(pool: &PgPool, user_id: Uuid, range: &Range, currencies
             figures.append(of_close.within(range.from.max(close.starts_on), range.to.min(close.ends_on)));
         }
     }
-    let spans: Vec<(NaiveDate, NaiveDate)> = closes.iter().map(|close| (close.starts_on, close.ends_on)).collect();
+    let spans: Vec<(Date, Date)> = closes.iter().map(|close| (close.starts_on, close.ends_on)).collect();
     for part in open_parts(range, &spans) {
         figures.append(derive(pool, user_id, &part, currencies).await?);
     }
@@ -1137,7 +1112,7 @@ pub async fn of_user(
 
 #[cfg(test)]
 mod tests {
-    use chrono::{DateTime, Utc};
+    use crate::time::{Date, Days, Weekday};
 
     use super::*;
     use crate::{
@@ -1145,7 +1120,7 @@ mod tests {
         pay::overtime::{Step, Threshold},
     };
 
-    fn date(text: &str) -> NaiveDate {
+    fn date(text: &str) -> Date {
         text.parse().expect("a test date")
     }
 
@@ -1168,7 +1143,7 @@ mod tests {
             note: None,
             recorded_by: Uuid::nil(),
             recorded_by_name: "admin".to_string(),
-            recorded_at: DateTime::<Utc>::UNIX_EPOCH,
+            recorded_at: Moment::UNIX_EPOCH,
             overtime,
         }
     }
@@ -1563,7 +1538,7 @@ mod tests {
         let start = date("2026-09-07");
         let days: Vec<Worked> = (0..84)
             .map(|offset| {
-                let day = start + Duration::days(offset);
+                let day = start + Days(offset);
                 // An irregular week: some long days, some short, a Saturday.
                 let worked = (offset * 7919) % (11 * 3600) + if offset % 7 == 5 { 0 } else { 3 * 3600 };
                 Worked {
@@ -1572,13 +1547,13 @@ mod tests {
                     worked_seconds: Some(worked),
                 }
             })
-            .filter(|day| day.date.weekday() != chrono::Weekday::Sun)
+            .filter(|day| day.date.weekday() != Weekday::Sunday)
             .collect();
         let calendar = Calendar::empty();
         let whole = run(&calendar, full_time(), &versions, &days);
 
         for day in &days {
-            let week: Vec<Worked> = days.iter().filter(|other| monday_of(other.date) == monday_of(day.date)).copied().collect();
+            let week: Vec<Worked> = days.iter().filter(|other| other.date.monday() == day.date.monday()).copied().collect();
             let alone = run(&calendar, full_time(), &versions, &week);
             let mine = alone.iter().find(|accrual| accrual.date == day.date).unwrap();
             let in_whole = whole.iter().find(|accrual| accrual.date == day.date).unwrap();
@@ -1638,7 +1613,7 @@ mod tests {
                     worked_seconds: worked,
                 });
             }
-            day = day.succ_opt().unwrap();
+            day = day.tomorrow().unwrap();
         }
         days
     }
@@ -1837,7 +1812,7 @@ mod tests {
         let versions = [version(1, "2026-01-01", Basis::Monthly, "4321.09", "USD", rules)];
         let start = date("2026-09-01");
         let days: Vec<Worked> = (0..91)
-            .map(|offset| start + Duration::days(offset))
+            .map(|offset| start + Days(offset))
             .filter(|day| !crate::calendar::is_weekend(*day))
             .map(|day| Worked {
                 date: day,
@@ -1849,8 +1824,8 @@ mod tests {
         let whole = run(&calendar, full_time(), &versions, &days);
 
         for day in &days {
-            let from = monday_of(first_of_month(day.date));
-            let to = monday_of(day.date) + Duration::days(6);
+            let from = day.date.first_of_month().monday();
+            let to = day.date.monday() + Days(6);
             let part: Vec<Worked> = days.iter().filter(|other| other.date >= from && other.date <= to).copied().collect();
             let alone = run(&calendar, full_time(), &versions, &part);
             let mine = alone.iter().find(|accrual| accrual.date == day.date).unwrap();
@@ -2048,7 +2023,7 @@ mod tests {
             from: date(from),
             to: date(to),
         };
-        let spans = |parts: Vec<Range>| -> Vec<(NaiveDate, NaiveDate)> { parts.into_iter().map(|part| (part.from, part.to)).collect() };
+        let spans = |parts: Vec<Range>| -> Vec<(Date, Date)> { parts.into_iter().map(|part| (part.from, part.to)).collect() };
         let closed = [(date("2026-10-01"), date("2026-10-31")), (date("2026-11-01"), date("2026-11-15"))];
         assert_eq!(
             spans(open_parts(&range("2026-09-20", "2026-11-20"), &closed)),

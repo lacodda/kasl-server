@@ -24,13 +24,13 @@
 //! copy would survive a correction to the calendar that the derivation simply
 //! absorbs.
 
+use crate::time::Date;
 use axum::{
     Json,
     extract::{Query, State},
     http::StatusCode,
     response::IntoResponse,
 };
-use chrono::{Datelike, NaiveDate, Weekday};
 use rust_decimal::{Decimal, prelude::ToPrimitive};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
@@ -92,7 +92,7 @@ impl WorkdayKind {
 /// One dated exception, as stored and as the API answers it.
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
 pub struct CalendarDay {
-    pub date: NaiveDate,
+    pub date: Date,
     pub kind: CalendarDayKind,
     /// What the day is called, for the screen that lists a year. The date and
     /// the kind are the calendar; the name is for people.
@@ -112,7 +112,7 @@ pub struct Calendar {
 
 impl Calendar {
     /// Loads the exceptions between two dates, both ends inclusive.
-    pub async fn load(pool: &PgPool, from: NaiveDate, to: NaiveDate) -> Result<Self, ApiError> {
+    pub async fn load(pool: &PgPool, from: Date, to: Date) -> Result<Self, ApiError> {
         let days: Vec<CalendarDay> = sqlx::query_as("SELECT date, kind, note FROM calendar_days WHERE date BETWEEN $1 AND $2 ORDER BY date")
             .bind(from)
             .bind(to)
@@ -139,11 +139,11 @@ impl Calendar {
     }
 
     /// What the calendar says about one date, when it says anything.
-    pub fn day(&self, date: NaiveDate) -> Option<&CalendarDay> {
+    pub fn day(&self, date: Date) -> Option<&CalendarDay> {
         self.days.binary_search_by_key(&date, |day| day.date).ok().map(|at| &self.days[at])
     }
 
-    fn kind_of(&self, date: NaiveDate) -> Option<CalendarDayKind> {
+    fn kind_of(&self, date: Date) -> Option<CalendarDayKind> {
         self.day(date).map(|day| day.kind)
     }
 
@@ -152,7 +152,7 @@ impl Calendar {
     /// The whole rule in one place (ADR 0017): a weekend is nothing unless the
     /// calendar moved it into the week, a holiday is nothing, an eve is an
     /// hour less, and everything else is a full day.
-    pub fn hours_on(&self, date: NaiveDate, standard_hours: Decimal) -> Decimal {
+    pub fn hours_on(&self, date: Date, standard_hours: Decimal) -> Decimal {
         match self.kind_of(date) {
             Some(CalendarDayKind::Holiday) => Decimal::ZERO,
             Some(CalendarDayKind::ShortDay) => (standard_hours - Decimal::from(SHORT_DAY_RELIEF_HOURS)).max(Decimal::ZERO),
@@ -166,7 +166,7 @@ impl Calendar {
     ///
     /// The rate multiplies last, and the rounding happens once at the end: a
     /// half-rate short day is `(8 - 1) x 0.5`, not a rounded seven halved.
-    pub fn norm_seconds(&self, date: NaiveDate, standard_hours: Decimal, work_rate: Decimal) -> i64 {
+    pub fn norm_seconds(&self, date: Date, standard_hours: Decimal, work_rate: Decimal) -> i64 {
         to_seconds(self.hours_on(date, standard_hours) * work_rate)
     }
 
@@ -174,12 +174,12 @@ impl Calendar {
     ///
     /// Days the employee was away are the caller's business: this counts what
     /// the calendar asks for, and [`Norm::for_range`] subtracts the leave.
-    pub fn norm_seconds_over(&self, from: NaiveDate, to: NaiveDate, standard_hours: Decimal, work_rate: Decimal) -> i64 {
+    pub fn norm_seconds_over(&self, from: Date, to: Date, standard_hours: Decimal, work_rate: Decimal) -> i64 {
         let mut total = 0;
         let mut date = from;
         while date <= to {
             total += self.norm_seconds(date, standard_hours, work_rate);
-            let Some(next) = date.succ_opt() else { break };
+            let Some(next) = date.tomorrow() else { break };
             date = next;
         }
         total
@@ -187,8 +187,8 @@ impl Calendar {
 }
 
 /// Whether a date falls on a weekend, before the calendar has its say.
-pub fn is_weekend(date: NaiveDate) -> bool {
-    matches!(date.weekday(), Weekday::Sat | Weekday::Sun)
+pub fn is_weekend(date: Date) -> bool {
+    date.is_weekend()
 }
 
 /// Hours to whole seconds.
@@ -230,13 +230,13 @@ impl Norm {
     }
 
     /// The share of a full day owed on `date`.
-    pub fn share_on(&self, date: NaiveDate) -> Decimal {
+    pub fn share_on(&self, date: Date) -> Decimal {
         self.employment.share_on(date)
     }
 
     /// The seconds owed on `date` by the calendar alone - before any leave is
     /// taken out, which is the caller's to know.
-    pub fn seconds_on(&self, calendar: &Calendar, date: NaiveDate) -> i64 {
+    pub fn seconds_on(&self, calendar: &Calendar, date: Date) -> i64 {
         calendar.norm_seconds(date, self.standard_hours, self.share_on(date))
     }
 
@@ -246,7 +246,7 @@ impl Norm {
     /// The server's date, not the employee's: it stores no time zone per
     /// person (ADR 0003). Near midnight the two differ by a day, the same
     /// approximation "is a day open" makes, and from the same clock.
-    pub async fn today(pool: &PgPool) -> Result<NaiveDate, ApiError> {
+    pub async fn today(pool: &PgPool) -> Result<Date, ApiError> {
         Ok(sqlx::query_scalar("SELECT current_date").fetch_one(pool).await?)
     }
 
@@ -264,14 +264,14 @@ impl Norm {
     /// `away` are the dates whose stored day is leave or illness. They are
     /// removed from the norm rather than counted as worked: a week of holiday
     /// is a week that owes nothing, not a week worked in full.
-    pub fn for_range(&self, calendar: &Calendar, from: NaiveDate, to: NaiveDate, away: &[NaiveDate]) -> i64 {
+    pub fn for_range(&self, calendar: &Calendar, from: Date, to: Date, away: &[Date]) -> i64 {
         let mut total = 0;
         let mut date = from;
         while date <= to {
             if !away.contains(&date) {
                 total += self.seconds_on(calendar, date);
             }
-            let Some(next) = date.succ_opt() else { break };
+            let Some(next) = date.tomorrow() else { break };
             date = next;
         }
         total
@@ -286,8 +286,8 @@ impl Norm {
     /// morning read as a day missed - an open day has no total yet, so it
     /// cannot owe one either. A range already over is due in full; one not yet
     /// begun owes nothing.
-    pub fn due_for_range(&self, calendar: &Calendar, from: NaiveDate, to: NaiveDate, away: &[NaiveDate], today: NaiveDate, today_closed: bool) -> i64 {
-        let last_due = if today_closed { Some(today) } else { today.pred_opt() };
+    pub fn due_for_range(&self, calendar: &Calendar, from: Date, to: Date, away: &[Date], today: Date, today_closed: bool) -> i64 {
+        let last_due = if today_closed { Some(today) } else { today.yesterday() };
         match last_due.map(|last| last.min(to)) {
             Some(last) if last >= from => self.for_range(calendar, from, last, away),
             _ => 0,
@@ -341,7 +341,7 @@ pub struct CalendarYear {
 /// A day being entered or corrected.
 #[derive(Debug, Deserialize)]
 pub struct CalendarDayInput {
-    pub date: NaiveDate,
+    pub date: Date,
     pub kind: CalendarDayKind,
     #[serde(default)]
     pub note: Option<String>,
@@ -491,15 +491,15 @@ pub async fn put_standard_hours(
 }
 
 /// The first and last date of a year, refusing one the calendar cannot hold.
-fn year_bounds(year: i32) -> Result<(NaiveDate, NaiveDate), ApiError> {
-    let from = NaiveDate::from_ymd_opt(year, 1, 1).ok_or_else(|| ApiError::bad_request(format!("{year} is not a year")))?;
-    let to = NaiveDate::from_ymd_opt(year, 12, 31).ok_or_else(|| ApiError::bad_request(format!("{year} is not a year")))?;
+fn year_bounds(year: i32) -> Result<(Date, Date), ApiError> {
+    let from = Date::new(year, 1, 1).ok_or_else(|| ApiError::bad_request(format!("{year} is not a year")))?;
+    let to = Date::new(year, 12, 31).ok_or_else(|| ApiError::bad_request(format!("{year} is not a year")))?;
     Ok((from, to))
 }
 
 /// The dates in a range a person was away, so a norm can excuse them.
-pub async fn away_dates(pool: &PgPool, user_id: Uuid, range: &Range) -> Result<Vec<NaiveDate>, ApiError> {
-    let dates: Vec<NaiveDate> = sqlx::query_scalar("SELECT date FROM workdays WHERE user_id = $1 AND date BETWEEN $2 AND $3 AND kind <> 'work' ORDER BY date")
+pub async fn away_dates(pool: &PgPool, user_id: Uuid, range: &Range) -> Result<Vec<Date>, ApiError> {
+    let dates: Vec<Date> = sqlx::query_scalar("SELECT date FROM workdays WHERE user_id = $1 AND date BETWEEN $2 AND $3 AND kind <> 'work' ORDER BY date")
         .bind(user_id)
         .bind(range.from)
         .bind(range.to)
@@ -511,8 +511,9 @@ pub async fn away_dates(pool: &PgPool, user_id: Uuid, range: &Range) -> Result<V
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::time::Weekday;
 
-    fn date(text: &str) -> NaiveDate {
+    fn date(text: &str) -> Date {
         text.parse().expect("a test date")
     }
 
@@ -550,7 +551,7 @@ mod tests {
         // days, and without this the transferred Saturday owes nothing while
         // the whole team is at work (ADR 0017).
         let saturday = date("2026-11-07");
-        assert_eq!(saturday.weekday(), Weekday::Sat);
+        assert_eq!(saturday.weekday(), Weekday::Saturday);
 
         assert_eq!(Calendar::empty().hours_on(saturday, eight()), Decimal::ZERO);
         let calendar = Calendar::from_days(vec![day("2026-11-07", CalendarDayKind::WorkingWeekend)]);

@@ -5,11 +5,11 @@
 //! with a column too few does not compile - and each value is typed by what it
 //! means, so a date or a duration is written the same way in both.
 
+use crate::time::{Date, Moment};
 use axum::{
     http::{HeaderValue, header},
     response::{IntoResponse, Response},
 };
-use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
 use rust_decimal::Decimal;
 use serde::{Serialize, Serializer, ser::SerializeMap, ser::SerializeSeq};
 use uuid::Uuid;
@@ -28,9 +28,9 @@ pub enum Value {
     /// both encodings: a JSON number is a float in whatever reads it, and
     /// money is not (ADR 0027).
     Money(String),
-    Date(NaiveDate),
+    Date(Date),
     /// A moment, written in UTC to the second.
-    Instant(DateTime<Utc>),
+    Instant(Moment),
     Flag(bool),
     Id(Uuid),
     /// Nothing to say: an open day's total, a date with no record. `null` in
@@ -54,8 +54,8 @@ impl Value {
         }
     }
 
-    fn instant_text(instant: &DateTime<Utc>) -> String {
-        instant.to_rfc3339_opts(SecondsFormat::Secs, true)
+    fn instant_text(instant: &Moment) -> String {
+        instant.to_the_second()
     }
 
     fn csv(&self) -> String {
@@ -208,7 +208,7 @@ mod tests {
 
     #[test]
     fn an_instant_is_utc_to_the_second_in_both() {
-        let instant: DateTime<Utc> = "2026-10-19T09:15:30.250+03:00".parse().unwrap();
+        let instant: Moment = "2026-10-19T09:15:30.250+03:00".parse().unwrap();
         assert_eq!(Value::Instant(instant).csv(), "2026-10-19T06:15:30Z");
         assert_eq!(serde_json::to_string(&Value::Instant(instant)).unwrap(), r#""2026-10-19T06:15:30Z""#);
     }

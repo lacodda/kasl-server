@@ -18,7 +18,9 @@ Two properties are worth knowing before writing a client:
 - **Every instant needs a UTC offset**, and the day carries its own `date`.
   `2026-08-14T09:12:00` without an offset is refused (422): one team's hours
   have to stay comparable across time zones, and which calendar day work
-  belongs to is the agent's call, not a value derived on the server.
+  belongs to is the agent's call, not a value derived on the server. An instant
+  is read as RFC 3339 writes it and answered in UTC, with a `Z`; a date is
+  `2026-08-14`.
 - **The last upload wins.** Re-sending a day replaces what is stored, so a
   correction made in kasl lands and a retry after a lost connection is safe -
   the same payload twice leaves the same rows. Pauses are replaced as a set;

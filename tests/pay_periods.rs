@@ -11,7 +11,7 @@
 mod support;
 
 use axum::http::StatusCode;
-use chrono::{Datelike, Duration, NaiveDate, Utc};
+use kasl_server::time::{Date, Days, Moment};
 use serde_json::{Value, json};
 use support::TestServer;
 
@@ -363,12 +363,12 @@ async fn a_period_that_has_not_ended_cannot_be_closed() {
     let (status, body) = close(&server, &admin, "2026-10-01", "2026-10-31").await;
     assert_eq!(status, StatusCode::CONFLICT, "no schedule yet: {body}");
 
-    let today = Utc::now().date_naive();
-    let first = NaiveDate::from_ymd_opt(today.year(), today.month(), 1).unwrap();
+    let today = Moment::now().date();
+    let first = Date::new(today.year(), today.month(), 1).unwrap();
     let (status, body) = schedule(&server, &admin, "month", &first.to_string()).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let (_, ribbon) = server
-        .get_with_cookie(&format!("/api/v1/pay-periods?from={first}&to={}", first + Duration::days(40)), Some(&admin))
+        .get_with_cookie(&format!("/api/v1/pay-periods?from={first}&to={}", first + Days(40)), Some(&admin))
         .await;
     assert_eq!(ribbon["periods"][0]["state"], "current", "{ribbon}");
     assert_eq!(ribbon["periods"][1]["state"], "upcoming", "{ribbon}");
