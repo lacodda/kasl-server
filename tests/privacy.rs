@@ -316,3 +316,50 @@ async fn an_unknown_level_is_refused_rather_than_guessed() {
         .expect("the query should run");
     assert_eq!(level, "full", "the policy should be untouched by a refused request");
 }
+
+/// What is kept about a person, table by table, and the line of the manifest
+/// that owns up to it.
+const LINES: [(&str, &str); 22] = [
+    ("adjustments", "bonuses and deductions"),
+    ("agents", "account"),
+    ("alerts", "alerts about you"),
+    ("audit_log", "sign-ins"),
+    // Who added one: an act, and the audit log's.
+    ("currencies", "sign-ins"),
+    ("day_notes", "notes on your days"),
+    ("departments", "account"),
+    ("employment", "employment"),
+    ("exchange_rates", "sign-ins"),
+    ("notifications", "notifications"),
+    ("pay_period_closes", "closed pay periods"),
+    ("pay_period_figures", "closed pay periods"),
+    ("pay_terms", "pay terms"),
+    ("piece_rates", "piecework"),
+    ("piece_work", "piecework"),
+    ("read_tokens", "account"),
+    ("reports", "reports"),
+    ("sessions", "sign-ins"),
+    ("tags", "tasks"),
+    ("tasks", "tasks"),
+    // Not a line but a list of its own: `sent_elsewhere`.
+    ("webhook_deliveries", ""),
+    ("workdays", "workdays"),
+];
+
+#[tokio::test]
+async fn every_table_about_a_person_is_in_the_manifest() {
+    let Some(server) = TestServer::start().await else { return };
+    let tables: Vec<String> =
+        sqlx::query_scalar("SELECT DISTINCT conrelid::regclass::text FROM pg_constraint WHERE contype = 'f' AND confrelid = 'users'::regclass ORDER BY 1")
+            .fetch_all(&server.pool)
+            .await
+            .unwrap();
+    let listed: Vec<&str> = LINES.iter().map(|(table, _)| *table).collect();
+    assert_eq!(tables, listed, "a table that names a person: say which line of the manifest speaks of it");
+
+    let (_, manifest) = server.get_with_header("/api/v1/privacy/agent", Some(&format!("Bearer {}", server.token))).await;
+    for (table, line) in LINES.iter().filter(|(_, line)| !line.is_empty()) {
+        let stored = manifest["stored"].as_array().unwrap();
+        assert!(stored.iter().any(|stored| stored["what"] == *line), "{table}: the manifest has no `{line}`");
+    }
+}

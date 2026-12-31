@@ -68,6 +68,11 @@ others. A style can spoil a page and cannot read it.
 
 **What the API answers is not kept on the disk** of the computer that asked.
 
+**The manifest names what the audit found missing from it**: the sign-ins with
+the audit log, and the alerts. Both are about a person and read by somebody
+else, and the page that promises to say everything stored did not say them. A
+test now holds every table that names a person to a line of the manifest.
+
 ## Consequences
 
 - Nothing here is a setting. Each is either right for every installation, or

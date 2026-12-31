@@ -321,7 +321,19 @@ fn stored_at(level: PrivacyLevel) -> Vec<Stored> {
 
     stored.push(Stored {
         what: "account",
-        detail: "your email, display name, role, department, and which machines report for you",
+        detail: "your email, display name, role, department, which machines report for you and when each was last heard from, and the read tokens you have issued",
+    });
+
+    // Neither is sent by the agent, so neither is governed by the level; both
+    // are about the person all the same, and somebody else reads them. The
+    // audit of 0.39 found them missing here (ADR 0042).
+    stored.push(Stored {
+        what: "sign-ins",
+        detail: SIGN_INS,
+    });
+    stored.push(Stored {
+        what: "alerts about you",
+        detail: ALERTS,
     });
 
     // Listed at every level, and worded as what it is. The pulse is the one
@@ -410,6 +422,12 @@ fn stored_at(level: PrivacyLevel) -> Vec<Stored> {
 
     stored
 }
+
+/// The sessions and the audit log, as the manifest names them.
+const SIGN_INS: &str = "when you signed in on this page and last used it, every attempt with your address that failed - never the password, nor where it came from - and, in the audit log, each change made to your account or by you, and each time you downloaded other people's hours; readable by administrators";
+
+/// The alerts, as the manifest names them.
+const ALERTS: &str = "each time a rule of this installation noticed something about your days - your agent quiet, a day far past your norm, a day left open - with the figure behind it, how long it lasted and who answered it; you are told of each, and the manager of your department and administrators read them";
 
 /// The employment history, as the manifest names it.
 const EMPLOYMENT: &str = "when you were taken on, the share of a full day you owe from which date, and the day you left if you have, with every earlier version kept and any note on it; your norm on every date is worked out from it; readable by you, by administrators and by the manager of your department";

@@ -16,6 +16,8 @@ $ curl -H "Authorization: Bearer $KASL_TOKEN" http://127.0.0.1:8080/api/v1/priva
            {"what":"tasks","detail":"what you logged: the name, your comment, and how complete you marked it"},
            {"what":"pause reasons","detail":"the text you type when you take a break by hand"},
            {"what":"account","detail":"your email, display name, role, department, ..."},
+           {"what":"sign-ins","detail":"when you signed in on this page and last used it, every attempt with your address that failed - never the password, nor where it came from - ...; readable by administrators"},
+           {"what":"alerts about you","detail":"each time a rule of this installation noticed something about your days - ..."},
            {"what":"live status","detail":"whether your agent currently reports you as working, on a break, ..."},
            {"what":"notes on your days","detail":"what a manager wrote on one of your days, who wrote it and when - ..."},
            {"what":"reports","detail":"each day you report as finished, with the hours as they stood when you reported it, ..."},
@@ -78,6 +80,11 @@ happening right now, and the server keeps only the latest one - replaced each
 time it arrives, never accumulated into a record of when you were at your desk.
 It is named in the manifest at every level, because a manifest that listed only
 days would describe a quieter server than the one running.
+
+Your sign-ins and the [alerts](/kasl-server/reference/what-needs-attention/)
+about you are outside it too: the agent sends neither, and somebody else reads
+both. A test compares the manifest with the database, so a table that names a
+person cannot appear without a line that says so.
 
 So are [pay terms](/kasl-server/reference/pay-terms/): somebody with access
 to pay types them in, the agent sends nothing of them, and the level does not
