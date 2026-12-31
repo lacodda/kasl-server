@@ -60,9 +60,9 @@ iso_currency = "0.7.1"
 prometheus-client = "0.26.0"
 # Session tokens come from the OS entropy source, not from a counter.
 rand = "0.10.4"
-# Webhook deliveries. Without its default TLS, which brings aws-lc-rs and a C
-# toolchain to every build: the client is handed a rustls configuration on
-# `ring` and the Mozilla roots - the stack sqlx already links for the database.
+# Webhook deliveries and the banks' rates. Without its default TLS, which trusts
+# whatever the host has installed: the client is handed a rustls configuration
+# with the Mozilla roots compiled in.
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls-no-provider"] }
 # Reads an agent's own database during import. Bundled rather than linked
 # against a system SQLite: the file is the employee's history, and the version
@@ -81,7 +81,12 @@ rust_decimal = { version = "1.43.0", features = ["serde-float", "serde-with-str"
 # it and nothing else, and has no default features. `chrono` lets a date go in
 # as the date it is rather than as a serial number computed here.
 rust_xlsxwriter = { version = "0.105.0", features = ["chrono"] }
-rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
+# TLS, for everything this server connects to. One provider of cryptography in
+# the process, aws-lc-rs, the same under sqlx below: it exchanges keys that a
+# recording kept until there is a quantum computer does not give away, and ring
+# does not. `ring` is refused in deny.toml, because with two of them linked
+# rustls no longer knows which one a connection meant.
+rustls = { version = "0.23.48", default-features = false, features = ["aws-lc-rs", "prefer-post-quantum", "std", "tls12"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.157"
 sha2 = "0.11.3"
@@ -93,7 +98,7 @@ sha2 = "0.11.3"
 # jsonb columns (json).
 sqlx = { version = "0.9", default-features = false, features = [
     "runtime-tokio",
-    "tls-rustls",
+    "tls-rustls-aws-lc-rs",
     "postgres",
     "migrate",
     "macros",

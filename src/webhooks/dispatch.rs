@@ -75,20 +75,15 @@ pub struct Dispatched {
 
 /// The HTTP client every delivery goes through.
 ///
-/// TLS from rustls with the `ring` provider and the Mozilla roots compiled in,
-/// the same stack the database connection already uses, so a delivery does
-/// not depend on which certificates the host happens to have installed.
+/// TLS from rustls with the Mozilla roots compiled in, the same stack the
+/// database connection uses, so a delivery does not depend on which
+/// certificates the host happens to have installed.
 pub fn client() -> reqwest::Client {
     let roots = rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    // rustls 0.23.48 deprecates the ring provider for lacking post-quantum key
-    // exchange. Moving to aws-lc-rs brings a C build into the image and should
-    // move the database connection with it, so it is a step of its own; until
-    // then ring stays, as it is under sqlx.
-    #[allow(deprecated)]
-    let provider = rustls::crypto::ring::default_provider();
+    let provider = rustls::crypto::aws_lc_rs::default_provider();
     let tls = rustls::ClientConfig::builder_with_provider(Arc::new(provider))
         .with_safe_default_protocol_versions()
-        .expect("ring supports the default protocol versions")
+        .expect("the provider supports the default protocol versions")
         .with_root_certificates(roots)
         .with_no_client_auth();
 

@@ -51,10 +51,15 @@ confidence-threshold = 0.93
 
 [bans]
 # Two versions of one crate are the normal state of a tree this size, not a
-# defect; `deny` below is where a crate refused outright would go.
+# defect.
 multiple-versions = "allow"
 wildcards = "deny"
-deny = []
+deny = [
+    # A second provider of cryptography beside aws-lc-rs. rustls picks its
+    # default only when one is linked; with both, the first connection that
+    # does not name one panics.
+    { crate = "ring", reason = "TLS here is rustls on aws-lc-rs, for the database and for everything else" },
+]
 
 [sources]
 unknown-registry = "deny"
