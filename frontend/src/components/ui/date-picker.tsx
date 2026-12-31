@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useLocale } from 'dowel-ui'
+import type { CalendarHold } from './calendar'
 import { CalendarPopover } from './calendar-popover'
 import { isIsoDate, type IsoDate } from './calendar-math'
 
@@ -35,6 +36,9 @@ import { isIsoDate, type IsoDate } from './calendar-math'
  * words for it and cannot be emptied - and its `onValueChange` is never told
  * `undefined`, which the type says: only a picker given `clearLabel` takes a
  * handler that has to deal with nothing.
+ *
+ * What the days hold - a ground, a name, a foot - is the Calendar's, handed
+ * through: a date for a release is picked among the ones that are taken.
  */
 
 /** Whether the date can be taken back, and what the handler is told. */
@@ -52,7 +56,7 @@ export type DatePickerClearing =
       onValueChange?: (value: IsoDate) => void
     }
 
-export type DatePickerProps = DatePickerClearing & {
+export type DatePickerProps = DatePickerClearing & CalendarHold & {
   /** The chosen day, or `undefined` for none. */
   value?: IsoDate
   /** The earliest day that can be chosen, inclusive. */
@@ -106,6 +110,7 @@ export function DatePicker({
   'aria-labelledby': labelledBy,
   'aria-describedby': describedBy,
   'aria-invalid': invalid,
+  ...hold
 }: DatePickerProps) {
   const [open, setOpen] = useState(false)
   const language = useLocale(locale)
@@ -136,6 +141,7 @@ export function DatePicker({
         aria-describedby={describedBy}
         aria-invalid={invalid}
         calendar={{
+          ...hold,
           value,
           min,
           max,
