@@ -7,6 +7,7 @@ import { InboxProvider, useInbox } from '@/lib/inbox'
 import { RETRY_MS, useSession } from '@/lib/session'
 import { Login } from '@/pages/Login'
 import { Button } from '@/components/ui/button'
+import { Opening } from '@/components/Opening'
 import { ScreenBoundary } from '@/components/ScreenBoundary'
 import { destinations, type Destination } from '@/lib/navigation'
 
@@ -59,7 +60,7 @@ export function App() {
   // The very first paint, before `me()` has answered. Rendering the login
   // screen here would flash it at someone who is already signed in.
   if (user === undefined) {
-    return <div className="flex min-h-full items-center justify-center text-sm text-dim">{t('common.loading')}</div>
+    return <Opening />
   }
 
   if (!user) {
