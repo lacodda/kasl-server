@@ -19,7 +19,6 @@
 //!   stores bare wall-clock text; sending that as-is would make one team's
 //!   hours incomparable across time zones. See ADR 0003.
 
-use crate::time::{Date, Moment, SignedDuration};
 use axum::{
     Json,
     extract::{Path, State},
@@ -37,6 +36,7 @@ use crate::{
     calendar::WorkdayKind,
     error::ApiError,
     privacy::{Dropped, Policy, PrivacyLevel},
+    time::{Date, Moment, SignedDuration},
     webhooks::{self, DayPayload, Event, EventKind, Webhooks},
 };
 

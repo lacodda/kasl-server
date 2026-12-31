@@ -5,7 +5,6 @@
 //! department names its own manager - so "who may see whom" is one join rather
 //! than a rule to remember (ADR 0009).
 
-use crate::time::Moment;
 use axum::{
     Json,
     extract::{Path, State},
@@ -15,7 +14,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{app::AppState, audit, error::ApiError, login::CurrentUser, model::UserRole};
+use crate::{app::AppState, audit, error::ApiError, login::CurrentUser, model::UserRole, time::Moment};
 
 /// A department as the admin screens list it.
 #[derive(Debug, Serialize, sqlx::FromRow)]

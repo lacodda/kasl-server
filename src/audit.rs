@@ -10,7 +10,6 @@
 //! loudly and swallowed, because refusing a token revocation because its audit
 //! entry would not write is worse in every direction.
 
-use crate::time::Moment;
 use axum::{
     Json,
     extract::{Query, State},
@@ -20,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::{app::AppState, error::ApiError, login::CurrentUser};
+use crate::{app::AppState, error::ApiError, login::CurrentUser, time::Moment};
 
 /// What happened. Dotted, past tense, `subject.verb`.
 ///

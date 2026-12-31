@@ -21,7 +21,6 @@
 //! statistics are the part most worth testing, and logic inside a query can
 //! only be tested through a database.
 
-use crate::time::{Date, Days, Moment};
 use axum::{
     Json,
     extract::{Path, Query, State},
@@ -38,6 +37,7 @@ use crate::{
     error::ApiError,
     login::CurrentUser,
     model::UserRole,
+    time::{Date, Days, Moment},
 };
 
 /// How many complete weeks the trend and the signals look back over.

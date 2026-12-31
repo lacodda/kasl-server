@@ -51,7 +51,6 @@
 //! person an alert is about is told as it is raised, in the same transaction
 //! (ADR 0020).
 
-use crate::time::{Date, Days, Moment};
 use axum::{
     Json,
     extract::{Path, Query, State},
@@ -74,6 +73,7 @@ use crate::{
     metrics::{Recorder, Task},
     model::UserRole,
     notifications,
+    time::{Date, Days, Moment},
     webhooks::{self, AlertPayload, Event, EventKind, Webhooks},
 };
 

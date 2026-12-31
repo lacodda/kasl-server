@@ -10,7 +10,6 @@
 
 use std::{sync::Arc, time::Duration};
 
-use crate::time::{Moment, SignedDuration};
 use reqwest::{StatusCode, header};
 use serde::Serialize;
 use sqlx::PgPool;
@@ -25,6 +24,7 @@ use super::{
 use crate::{
     error::ApiError,
     metrics::{Recorder, Task},
+    time::{Moment, SignedDuration},
 };
 
 /// How often the dispatcher looks for work.

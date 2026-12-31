@@ -22,7 +22,6 @@
 //! `workday_figures`, so the shape and the record of one month cannot
 //! disagree about anybody.
 
-use crate::time::Date;
 use axum::{
     Json,
     extract::{Query, State},
@@ -37,6 +36,7 @@ use crate::{
     calendar::WorkdayKind,
     error::ApiError,
     login::CurrentUser,
+    time::Date,
     timesheet::{self, MonthQuery},
 };
 

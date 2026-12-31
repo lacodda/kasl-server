@@ -31,7 +31,6 @@
 //! rather than restated. Who may withdraw is whoever wrote it, or an
 //! administrator.
 
-use crate::time::{Date, Days, Moment};
 use axum::{
     Json,
     extract::{Path, State},
@@ -42,7 +41,17 @@ use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, PgExecutor};
 use uuid::Uuid;
 
-use crate::{admin::require_manager_or_admin, app::AppState, audit, error::ApiError, login::CurrentUser, me::Range, model::UserRole, notifications, team};
+use crate::{
+    admin::require_manager_or_admin,
+    app::AppState,
+    audit,
+    error::ApiError,
+    login::CurrentUser,
+    me::Range,
+    model::UserRole,
+    notifications, team,
+    time::{Date, Days, Moment},
+};
 
 /// The longest note, in characters. A note, not a letter: what does not fit
 /// in a toast on somebody's laptop belongs in a conversation.

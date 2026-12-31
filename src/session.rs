@@ -10,7 +10,6 @@
 //! per request and cost the one thing this server cannot give up: the ability
 //! to end someone's access now, on the afternoon they leave (ADR 0007).
 
-use crate::time::{Days, Moment};
 use anyhow::{Context, Result};
 use argon2::{
     Argon2,
@@ -19,7 +18,10 @@ use argon2::{
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::auth::hash_token;
+use crate::{
+    auth::hash_token,
+    time::{Days, Moment},
+};
 
 /// How long a session lives without being used.
 ///

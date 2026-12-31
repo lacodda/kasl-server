@@ -30,7 +30,6 @@
 
 use std::collections::BTreeMap;
 
-use crate::time::{Date, Moment};
 use axum::{
     Json,
     extract::{Path, State},
@@ -52,6 +51,7 @@ use crate::{
     me::Range,
     model::UserRole,
     notifications::{self, ApprovedFact, ReportedDay, ReturnedFact},
+    time::{Date, Moment},
 };
 
 /// The longest reason a day is returned with, in characters. A reason, not a

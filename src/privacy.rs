@@ -11,7 +11,6 @@
 //! the day is written, so it never reaches the database or a backup - the
 //! promise is about the disk, not about what a screen chooses to show.
 
-use crate::time::Moment;
 use axum::{Json, extract::State, http::StatusCode, response::IntoResponse};
 use serde::{Deserialize, Serialize};
 use sqlx::PgExecutor;
@@ -23,6 +22,7 @@ use crate::{
     error::ApiError,
     login::CurrentUser,
     read_token::ReadScope,
+    time::Moment,
     webhooks::{EventKind, Kind, Webhooks},
 };
 

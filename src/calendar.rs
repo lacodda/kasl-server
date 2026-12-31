@@ -24,7 +24,6 @@
 //! copy would survive a correction to the calendar that the derivation simply
 //! absorbs.
 
-use crate::time::Date;
 use axum::{
     Json,
     extract::{Query, State},
@@ -36,7 +35,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::{app::AppState, audit, auth::AuthenticatedAgent, employment::Employment, error::ApiError, login::CurrentUser, me::Range};
+use crate::{app::AppState, audit, auth::AuthenticatedAgent, employment::Employment, error::ApiError, login::CurrentUser, me::Range, time::Date};
 
 /// Seconds in an hour, as a decimal, so an hour figure becomes seconds without
 /// going through a float on the way.

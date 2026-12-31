@@ -12,13 +12,16 @@
 //! import states it, and the choice is theirs to make and to get wrong (ADR
 //! 0003, ADR 0006).
 
-use crate::time::{Date, LocalTime, Moment, Offset};
 use anyhow::{Context, Result, bail};
 use rusqlite::Connection;
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::{calendar::WorkdayKind, employment::Employment};
+use crate::{
+    calendar::WorkdayKind,
+    employment::Employment,
+    time::{Date, LocalTime, Moment, Offset},
+};
 
 /// The format kasl's `datetime()` writes: no offset, no fractional seconds.
 const AGENT_TIME_FORMAT: &str = "%Y-%m-%d %H:%M:%S";

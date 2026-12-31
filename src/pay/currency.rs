@@ -19,7 +19,6 @@
 
 use std::collections::BTreeMap;
 
-use crate::time::Moment;
 use axum::{
     Json,
     extract::{Path, State},
@@ -35,7 +34,7 @@ use super::{
     period,
     terms::{RATE_SCALE, Recorder},
 };
-use crate::{app::AppState, audit, error::ApiError, login::CurrentUser};
+use crate::{app::AppState, audit, error::ApiError, login::CurrentUser, time::Moment};
 
 /// The most places an installation's own currency can be counted in: what the
 /// columns hold (`numeric(18, 4)`).

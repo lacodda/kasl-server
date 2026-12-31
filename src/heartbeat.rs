@@ -25,13 +25,17 @@
 //!   governs them. A live feed of what someone is doing this minute is a
 //!   different product from a time tracker, and this one is not it (ADR 0014).
 
-use crate::time::{Moment, SignedDuration};
 use axum::{Json, extract::State, http::StatusCode, response::IntoResponse};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::{app::AppState, auth::AuthenticatedAgent, error::ApiError};
+use crate::{
+    app::AppState,
+    auth::AuthenticatedAgent,
+    error::ApiError,
+    time::{Moment, SignedDuration},
+};
 
 /// How often an agent is asked to report in.
 ///

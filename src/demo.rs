@@ -22,7 +22,6 @@
 //! an operator's own import takes - rather than through a private INSERT, so
 //! the demo exercises the same rows the dashboards were built on.
 
-use crate::time::{Date, Days, LocalTime, Moment, Offset, SignedDuration, Weekday};
 use anyhow::{Context, Result, bail};
 use axum::{Json, extract::State, http::StatusCode, response::IntoResponse};
 use rust_decimal::Decimal;
@@ -52,6 +51,7 @@ use crate::{
     },
     reports::{self, Reviewer},
     session::hash_password,
+    time::{Date, Days, LocalTime, Moment, Offset, SignedDuration, Weekday},
 };
 
 /// The one password every demo account signs in with.

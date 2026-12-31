@@ -25,7 +25,6 @@
 //! The server writes the sentence. An agent older than a kind shows the words
 //! and is right; one that knows the kind can act on the fields beside them.
 
-use crate::time::{Date, Moment};
 use axum::{Json, extract::State, http::StatusCode, response::IntoResponse};
 use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, PgPool};
@@ -39,6 +38,7 @@ use crate::{
     error::ApiError,
     login::CurrentUser,
     privacy::PrivacyLevel,
+    time::{Date, Moment},
     webhooks::{AlertPayload, Webhooks, hours, span},
 };
 

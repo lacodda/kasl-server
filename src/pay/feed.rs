@@ -12,13 +12,15 @@
 
 use std::{collections::BTreeSet, fmt, str::FromStr, time::Duration};
 
-use crate::time::{Date, Days, Moment};
 use anyhow::{Context, Result, ensure};
 use rust_decimal::Decimal;
 use sqlx::PgPool;
 
 use super::rates::{SCALE, Source};
-use crate::metrics::{Recorder, Task};
+use crate::{
+    metrics::{Recorder, Task},
+    time::{Date, Days, Moment},
+};
 
 /// How often the server looks for a table it does not have. A bank publishes
 /// once a working day, at an hour of its own.

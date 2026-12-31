@@ -12,7 +12,6 @@
 //! would write two entries per person every time the screen opened, and the
 //! log's answer to "who looked at my pay" would drown in page loads.
 
-use crate::time::Date;
 use axum::{
     Json,
     extract::{Query, State},
@@ -35,6 +34,7 @@ use crate::{
     error::ApiError,
     login::CurrentUser,
     me::{Range, validate_range},
+    time::Date,
 };
 
 /// Everybody's pay over a range.

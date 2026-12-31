@@ -22,7 +22,6 @@
 
 use std::collections::HashMap;
 
-use crate::time::Date;
 use axum::{Json, extract::State, http::StatusCode, response::IntoResponse};
 use rust_decimal::{Decimal, RoundingStrategy};
 use serde::{Deserialize, Serialize};
@@ -41,6 +40,7 @@ use crate::{
     error::ApiError,
     login::CurrentUser,
     pay::overtime::{Overtime, OvertimeWire},
+    time::Date,
 };
 
 /// How many people one change reaches at most. A ceiling on the work of one

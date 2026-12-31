@@ -21,7 +21,6 @@
 
 use std::marker::PhantomData;
 
-use crate::time::Moment;
 use axum::{
     Json,
     extract::{FromRequestParts, Path, State},
@@ -39,6 +38,7 @@ use crate::{
     error::ApiError,
     login::CurrentUser,
     model::UserRole,
+    time::Moment,
 };
 
 /// The prefix that tells a read token from an agent's at a glance.

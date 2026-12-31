@@ -5,7 +5,6 @@
 //! with a column too few does not compile - and each value is typed by what it
 //! means, so a date or a duration is written the same way in both.
 
-use crate::time::{Date, Moment};
 use axum::{
     http::{HeaderValue, header},
     response::{IntoResponse, Response},
@@ -14,7 +13,10 @@ use rust_decimal::Decimal;
 use serde::{Serialize, Serializer, ser::SerializeMap, ser::SerializeSeq};
 use uuid::Uuid;
 
-use crate::export::{defuse, push_csv_line};
+use crate::{
+    export::{defuse, push_csv_line},
+    time::{Date, Moment},
+};
 
 /// One value of a row.
 #[derive(Debug, Clone, PartialEq)]

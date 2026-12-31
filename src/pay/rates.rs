@@ -19,7 +19,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::time::{Date, Moment};
 use axum::{Json, extract::State, http::StatusCode, response::IntoResponse};
 use rust_decimal::{Decimal, RoundingStrategy};
 use serde::{Deserialize, Serialize};
@@ -31,7 +30,14 @@ use super::{
     feed::Bank,
     terms::{Recorder, clean_note},
 };
-use crate::{app::AppState, audit, calendar::Norm, error::ApiError, login::CurrentUser};
+use crate::{
+    app::AppState,
+    audit,
+    calendar::Norm,
+    error::ApiError,
+    login::CurrentUser,
+    time::{Date, Moment},
+};
 
 /// The most places a rate may carry, which is also the scale of the column.
 pub const SCALE: u32 = 10;

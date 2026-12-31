@@ -21,7 +21,6 @@
 //! screen that draws nothing there would tell the employee they worked without
 //! a break - the reassuring reading, and the false one (ADR 0011).
 
-use crate::time::{Date, Moment};
 use axum::{
     Json,
     extract::{Query, State},
@@ -39,6 +38,7 @@ use crate::{
     notes::{self, Note},
     privacy::{Policy, PrivacyLevel},
     reports::{self, Report},
+    time::{Date, Moment},
 };
 
 /// The widest range one request may ask for, in days.

@@ -30,7 +30,6 @@ mod dispatch;
 mod render;
 mod sign;
 
-use crate::time::{Date, Moment};
 use axum::{
     Json,
     extract::{Path, State},
@@ -49,7 +48,15 @@ pub use dispatch::{Dispatched, client, dispatch_due, run_dispatcher};
 pub use render::{hours, span};
 pub use sign::{hmac_sha256, signature};
 
-use crate::{alerts::AlertRule, app::AppState, audit, calendar::WorkdayKind, error::ApiError, login::CurrentUser};
+use crate::{
+    alerts::AlertRule,
+    app::AppState,
+    audit,
+    calendar::WorkdayKind,
+    error::ApiError,
+    login::CurrentUser,
+    time::{Date, Moment},
+};
 
 /// The payload's shape. A receiver of the `json` kind reads this first; a
 /// change to what a field means is a new number, not a quiet edit.

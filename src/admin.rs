@@ -10,7 +10,6 @@
 //! * **A token is shown once.** The server keeps its SHA-256 and nothing else,
 //!   so an issued token that was not written down is replaced, not recovered.
 
-use crate::time::Moment;
 use axum::{
     Json,
     extract::{Path, State},
@@ -32,6 +31,7 @@ use crate::{
     notifications::{self, NotificationKind},
     pay::access,
     session,
+    time::Moment,
 };
 
 /// The shortest password the server will store.
