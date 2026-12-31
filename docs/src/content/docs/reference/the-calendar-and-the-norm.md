@@ -49,7 +49,8 @@ $ curl -H "Cookie: kasl_session=..." "http://127.0.0.1:8080/api/v1/calendar?year
 
 Anyone signed in may read it. Which days of the year are worked is not a secret
 from the people working them, and an employee whose week asked for thirty-two
-hours has to be able to see why.
+hours has to be able to see why. An agent reads the same answer with its token at
+`GET /api/v1/agent/calendar?year=2026`.
 
 ## Writing a year
 

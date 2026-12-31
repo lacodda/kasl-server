@@ -320,6 +320,57 @@ async fn an_authoritative_day_leaves_other_days_alone() {
 }
 
 #[tokio::test]
+async fn a_day_taken_back_leaves_nothing_of_itself_and_nothing_else_touched() {
+    let Some(server) = TestServer::start().await else { return };
+    let other = server.add_agent("colleague@example.test", "colleague-token").await;
+    server.post_day(&server.token, a_day()).await;
+    server.post_day(&other, a_day()).await;
+    let mut friday = a_day();
+    friday["date"] = json!("2026-08-15");
+    friday["tasks"] = json!([{"agent_task_id": 9, "recorded_at": "2026-08-15T17:00:00-03:00", "name": "Friday work", "completeness": 50}]);
+    server.post_day(&server.token, friday).await;
+
+    let (status, body) = server.delete_with_token("/api/v1/days/2026-08-14", &server.token).await;
+    assert_eq!((status, body), (StatusCode::OK, json!({ "date": "2026-08-14", "removed": true })));
+    let left: Vec<(String, String)> = sqlx::query_as("SELECT u.email, w.date::text FROM workdays w JOIN users u ON u.id = w.user_id ORDER BY 1, 2")
+        .fetch_all(&server.pool)
+        .await
+        .unwrap();
+    assert_eq!(left.len(), 2, "{left:?}");
+    assert_eq!(
+        left[0],
+        ("colleague@example.test".to_string(), "2026-08-14".to_string()),
+        "a colleague's same date"
+    );
+    assert_eq!(left[1].1, "2026-08-15", "and the person's other day");
+    assert_eq!(server.count("pauses").await, 4);
+    assert_eq!(server.count("tasks").await, 3, "the date's two tasks went with it");
+
+    // The answer was lost and the agent asks again.
+    let (status, body) = server.delete_with_token("/api/v1/days/2026-08-14", &server.token).await;
+    assert_eq!((status, body), (StatusCode::OK, json!({ "date": "2026-08-14", "removed": false })));
+    let recorded: Vec<Value> = sqlx::query_scalar("SELECT details FROM audit_log WHERE action = 'day.removed'")
+        .fetch_all(&server.pool)
+        .await
+        .unwrap();
+    assert_eq!(recorded.len(), 1, "a day is removed once: {recorded:?}");
+    assert_eq!(
+        (&recorded[0]["date"], &recorded[0]["kind"], &recorded[0]["tasks"]),
+        (&json!("2026-08-14"), &json!("work"), &json!(2))
+    );
+
+    // And a day sent after that is a day again.
+    server.post_day(&server.token, a_day()).await;
+    assert_eq!(server.count("workdays").await, 3);
+
+    let (status, _) = server.delete_with_token("/api/v1/days/2026-08-14", "nobody's token").await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _) = server.delete_with_token("/api/v1/days/yesterday", &server.token).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(server.count("workdays").await, 3);
+}
+
+#[tokio::test]
 async fn an_agent_that_does_not_claim_completeness_deletes_nothing() {
     let Some(server) = TestServer::start().await else { return };
 

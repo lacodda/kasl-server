@@ -418,6 +418,20 @@ async fn a_day_is_announced_once_when_it_first_arrives_finished() {
     server.post_day(&server.token, open.clone()).await;
     assert!(queued(&server).await.is_empty(), "an open day is not news");
 
+    // Next week's leave, recorded this morning.
+    for ahead in 3..6 {
+        let noon = now + Duration::days(ahead);
+        let leave = json!({
+            "date": noon.date_naive().to_string(),
+            "started_at": noon.to_rfc3339(),
+            "ended_at": noon.to_rfc3339(),
+            "kind": "vacation"
+        });
+        let (status, body) = server.post_day(&server.token, leave).await;
+        assert!(status.is_success(), "{body}");
+    }
+    assert!(queued(&server).await.is_empty(), "leave is not a day that ended");
+
     server.post_day(&server.token, closed.clone()).await;
     assert_eq!(queued(&server).await, vec![("days".to_string(), "day.closed".to_string())]);
     let worked: i64 = sqlx::query_scalar("SELECT (payload->'day'->>'worked_seconds')::bigint FROM webhook_deliveries")

@@ -1,4 +1,5 @@
-//! The upload endpoints: `POST /api/v1/days` and `/days/batch`.
+//! The upload endpoints: `POST /api/v1/days` and `/days/batch`, and
+//! `DELETE /api/v1/days/{date}` for a day that was never one.
 //!
 //! An agent sends a day (the workday, its pauses, and the tasks recorded on it)
 //! and the server writes it whole or not at all. After time offline it sends a
@@ -18,7 +19,12 @@
 //!   stores bare wall-clock text; sending that as-is would make one team's
 //!   hours incomparable across time zones. See ADR 0003.
 
-use axum::{Json, extract::State, http::StatusCode, response::IntoResponse};
+use axum::{
+    Json,
+    extract::{Path, State},
+    http::StatusCode,
+    response::IntoResponse,
+};
 use chrono::{DateTime, FixedOffset, NaiveDate, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::{Postgres, Transaction};
@@ -26,6 +32,7 @@ use uuid::Uuid;
 
 use crate::{
     app::AppState,
+    audit,
     auth::AuthenticatedAgent,
     calendar::WorkdayKind,
     error::ApiError,
@@ -167,6 +174,61 @@ pub enum DayResult {
     Rejected { date: NaiveDate, error: String },
 }
 
+/// What came of taking a day back.
+#[derive(Debug, Serialize)]
+pub struct DayRemoved {
+    pub date: NaiveDate,
+    /// Whether there was one. False is no failure: a retry after a lost answer
+    /// finds the day gone, which is what it asked for.
+    pub removed: bool,
+}
+
+/// Takes a day back: the agent holds none for this date any more (ADR 0040).
+///
+/// An upload can correct a day to anything except to its not having been one. A
+/// day off recorded by mistake, taken back in kasl, used to arrive as a worked
+/// day with no hours, and the person read as absent from a date they owe.
+///
+/// The day goes with its pauses and the tasks recorded on it. What other people
+/// said about the date stays: a report of it reads as one whose day changed, a
+/// manager's note stands until its author withdraws it, and a closed pay
+/// period keeps the figures it froze.
+pub async fn remove_day(State(state): State<AppState>, agent: AuthenticatedAgent, Path(date): Path<NaiveDate>) -> Result<impl IntoResponse, ApiError> {
+    let mut tx = state.pool.begin().await?;
+    let removed: Option<(Uuid, WorkdayKind)> = sqlx::query_as("DELETE FROM workdays WHERE user_id = $1 AND date = $2 RETURNING id, kind")
+        .bind(agent.user_id)
+        .bind(date)
+        .fetch_optional(&mut *tx)
+        .await?;
+    // Matched to the date and not to the day: a task belongs to a date by its
+    // own column, and one left behind would be listed on no day at all.
+    let tasks = delete_missing_tasks(&mut tx, agent.user_id, date, &[]).await?;
+    let (email, agent_name): (String, String) = sqlx::query_as("SELECT u.email, a.name FROM agents a JOIN users u ON u.id = a.user_id WHERE a.id = $1")
+        .bind(agent.agent_id)
+        .fetch_one(&mut *tx)
+        .await?;
+    tx.commit().await?;
+
+    if let Some((workday_id, kind)) = removed {
+        tracing::info!(%workday_id, user_id = %agent.user_id, agent_id = %agent.agent_id, %date, tasks, "removed a day the agent took back");
+        // An upload that corrects a day leaves the day to look at. This leaves
+        // nothing, so "it was here yesterday" needs an answer somewhere.
+        audit::Entry::new(audit::action::DAY_REMOVED)
+            .by(agent.user_id)
+            .by_email(&email)
+            .on(agent.user_id)
+            .labelled(email)
+            .with(serde_json::json!({"date": date, "kind": kind, "tasks": tasks, "agent": agent_name}))
+            .record(&state.pool)
+            .await;
+    }
+
+    Ok(Json(DayRemoved {
+        date,
+        removed: removed.is_some(),
+    }))
+}
+
 /// Accepts one day from an authenticated agent.
 pub async fn upload_day(State(state): State<AppState>, agent: AuthenticatedAgent, Json(day): Json<DayUpload>) -> Result<impl IntoResponse, ApiError> {
     let policy = Policy::load(&state.pool).await?;
@@ -278,7 +340,7 @@ async fn store_day(
 
     if let Some(ended_at) = day.ended_at.map(|at| at.with_timezone(&Utc))
         && was_closed != Some(true)
-        && now - ended_at <= CLOSED_DAY_IS_NEWS_FOR
+        && is_news(day, now)
         && webhooks.anyone_hears(EventKind::DayClosed)
     {
         let started_at = day.started_at.with_timezone(&Utc);
@@ -309,6 +371,18 @@ async fn store_day(
         privacy_level: level,
         discarded,
     })
+}
+
+/// Whether a day arriving finished is somebody's day just over.
+///
+/// A fortnight of leave is recorded before it begins, as fourteen days with no
+/// length in them, some of them weeks from now. None of them has ended in the
+/// sense a channel waits to hear of.
+fn is_news(day: &DayUpload, now: DateTime<Utc>) -> bool {
+    let Some(ended_at) = day.ended_at else { return false };
+    let since = now - ended_at.with_timezone(&Utc);
+    let nobody_worked = day.kind != WorkdayKind::Work && ended_at == day.started_at;
+    since <= CLOSED_DAY_IS_NEWS_FOR && !nobody_worked
 }
 
 /// Applies the installation's privacy level to a day before anything is
@@ -681,6 +755,25 @@ mod tests {
 
         let day = day_json(serde_json::json!({ "kind": "vacation" }));
         assert_eq!(day.kind, WorkdayKind::Vacation, "and an agent that says so is heard");
+    }
+
+    #[test]
+    fn a_day_off_with_nothing_in_it_is_no_news() {
+        let now: DateTime<Utc> = "2026-08-14T18:00:00Z".parse().unwrap();
+        let day = |kind: &str, started: &str, ended: &str| day_json(serde_json::json!({ "kind": kind, "started_at": started, "ended_at": ended }));
+        let (nine, noon, five) = ("2026-08-14T09:00:00Z", "2026-08-14T12:00:00Z", "2026-08-14T17:00:00Z");
+        assert!(is_news(&day("work", nine, five), now));
+        assert!(!is_news(&day("vacation", noon, noon), now), "today's leave");
+        assert!(
+            !is_news(&day("sick", "2026-08-20T12:00:00Z", "2026-08-20T12:00:00Z"), now),
+            "leave that has not begun"
+        );
+        // Somebody on leave who worked the morning did close a day, and a day of
+        // work closed the minute it began is still a day of work.
+        assert!(is_news(&day("vacation", nine, noon), now));
+        assert!(is_news(&day("work", noon, noon), now));
+        assert!(!is_news(&day("work", "2026-08-12T09:00:00Z", "2026-08-12T17:00:00Z"), now), "forgotten");
+        assert!(!is_news(&day_json(serde_json::json!({})), now), "an open day");
     }
 
     #[test]

@@ -245,6 +245,30 @@ async fn an_employee_reads_the_calendar_but_cannot_write_it() {
 }
 
 #[tokio::test]
+async fn an_agent_reads_the_same_year_a_person_does() {
+    let Some(server) = TestServer::start().await else { return };
+    let admin = admin_cookie(&server).await;
+    let year = json!({ "days": [
+        { "date": "2026-01-01", "kind": "holiday", "note": "New Year" },
+        { "date": "2026-02-21", "kind": "working_weekend", "note": null },
+    ] });
+    let (status, _, body) = server.put_with_cookie("/api/v1/calendar?year=2026", Some(&admin), year).await;
+    assert!(status.is_success(), "{body}");
+
+    let (_, person) = server.get_with_cookie("/api/v1/calendar?year=2026", Some(&admin)).await;
+    let bearer = format!("Bearer {}", server.token);
+    let (status, agent) = server.get_with_header("/api/v1/agent/calendar?year=2026", Some(&bearer)).await;
+    assert_eq!(status, StatusCode::OK, "{agent}");
+    assert_eq!(agent, person);
+    assert_eq!(agent["days"].as_array().map(Vec::len), Some(2), "{agent}");
+
+    let (status, _) = server.get_with_header("/api/v1/agent/calendar?year=2026", None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _) = server.get_with_header("/api/v1/calendar?year=2026", Some(&bearer)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "a token is not a session");
+}
+
+#[tokio::test]
 async fn the_full_day_and_a_share_of_it_are_recorded_when_changed() {
     let Some(server) = TestServer::start().await else { return };
     let cookie = admin_cookie(&server).await;

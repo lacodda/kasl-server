@@ -43,6 +43,8 @@ pub fn router_with(pool: PgPool, config: &Config, recorder: Arc<metrics::Recorde
     let api_v1 = Router::new()
         .route("/days", post(ingest::upload_day))
         .route("/days/batch", post(ingest::upload_batch))
+        // The agent holds no day for this date any more (ADR 0040).
+        .route("/days/{date}", delete(ingest::remove_day))
         // People, not agents: these carry a session cookie rather than a
         // bearer token, and the two never mix.
         .route("/auth/login", post(login::login))
@@ -243,6 +245,8 @@ pub fn router_with(pool: PgPool, config: &Config, recorder: Arc<metrics::Recorde
         // from the wrong place is caught by a person rather than discovered
         // in a dashboard weeks later.
         .route("/agent/whoami", get(auth::whoami))
+        // The production calendar, for the machine that counts the same norm.
+        .route("/agent/calendar", get(calendar::year_for_agent))
         // The pulse. The only route that says anything about now rather than
         // about a day that is over (ADR 0014).
         .route("/agent/heartbeat", post(heartbeat::beat))

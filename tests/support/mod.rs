@@ -467,6 +467,20 @@ impl TestServer {
     }
 
     /// DELETEs carrying a cookie.
+    /// A `DELETE` with an agent's token.
+    pub async fn delete_with_token(&self, path: &str, token: &str) -> (StatusCode, Value) {
+        let request = Request::builder()
+            .method("DELETE")
+            .uri(path)
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .body(Body::empty())
+            .expect("the request should build");
+        let response = self.router().oneshot(request).await.expect("the router should answer");
+        let status = response.status();
+        let bytes = response.into_body().collect().await.expect("the body should read").to_bytes();
+        (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    }
+
     pub async fn delete_with_cookie(&self, path: &str, cookie: Option<&str>) -> (StatusCode, Option<String>, Value) {
         self.send_with_cookie("DELETE", path, cookie, None).await
     }

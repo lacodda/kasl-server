@@ -14,7 +14,7 @@ page is for writing a receiver, and for the routes the web UI uses.
 | `alert.raised` | A sweep found a condition true that had no open alert |
 | `alert.acknowledged` | A manager answered an alert ("I looked") |
 | `alert.resolved` | The condition stopped being true - answered or not |
-| `day.closed` | A day arrived finished for the first time, having ended within the last 24 hours |
+| `day.closed` | A day arrived finished for the first time, having ended within the last 24 hours. Not a day off with nothing in it, which is recorded ahead |
 | `test` | An administrator asked for one |
 
 `day.closed` is sent once per day: re-sending a finished day, or correcting

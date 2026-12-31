@@ -26,6 +26,11 @@ it is, with the report's id and date - never the reason, which the report keeps
 where the person reads it. Turning approval on or off is
 `reports.approval_changed`, with both values.
 
+A day an agent [takes back](/kasl-server/reference/api/) is `day.removed`, by and
+against the person whose day it was, with the date, what kind of day it had been and
+which agent asked. Uploads are not recorded: a day that was corrected is there to be
+looked at, and a day that was removed is not.
+
 Downloading other people's hours is recorded as `hours.exported`, with the
 file (`workbook`, `summary.csv` or `days.csv`), the range and how many people it
 held: of everything read on this server, it is the one read after which the data

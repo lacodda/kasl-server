@@ -36,7 +36,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::{app::AppState, audit, employment::Employment, error::ApiError, login::CurrentUser, me::Range};
+use crate::{app::AppState, audit, auth::AuthenticatedAgent, employment::Employment, error::ApiError, login::CurrentUser, me::Range};
 
 /// Seconds in an hour, as a decimal, so an hour figure becomes seconds without
 /// going through a float on the way.
@@ -369,14 +369,24 @@ pub struct StandardHoursInput {
 /// secret from the people working them, and the employee's own screen shows
 /// their norm beside their hours.
 pub async fn year(State(state): State<AppState>, _user: CurrentUser, Query(query): Query<YearQuery>) -> Result<impl IntoResponse, ApiError> {
-    let (from, to) = year_bounds(query.year)?;
-    let calendar = Calendar::load(&state.pool, from, to).await?;
+    Ok(Json(year_of(&state.pool, query.year).await?))
+}
 
-    Ok(Json(CalendarYear {
-        year: query.year,
+/// The same year for an agent's token, so kasl counts a holiday the way the
+/// server does without anybody carrying a file from one to the other.
+pub async fn year_for_agent(State(state): State<AppState>, _agent: AuthenticatedAgent, Query(query): Query<YearQuery>) -> Result<impl IntoResponse, ApiError> {
+    Ok(Json(year_of(&state.pool, query.year).await?))
+}
+
+async fn year_of(pool: &PgPool, year: i32) -> Result<CalendarYear, ApiError> {
+    let (from, to) = year_bounds(year)?;
+    let calendar = Calendar::load(pool, from, to).await?;
+
+    Ok(CalendarYear {
+        year,
         days: calendar.days,
-        standard_hours: Norm::standard_hours(&state.pool).await?,
-    }))
+        standard_hours: Norm::standard_hours(pool).await?,
+    })
 }
 
 /// Replaces a year of the calendar. Administrators only, and recorded.

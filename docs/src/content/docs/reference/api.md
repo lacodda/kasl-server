@@ -34,6 +34,22 @@ Two properties are worth knowing before writing a client:
   to `"work"`, so an agent written before it exists is read exactly as it was.
   See [the calendar and the norm](/kasl-server/reference/the-calendar-and-the-norm/).
 
+**`DELETE /api/v1/days/{date}`** — take a day back: the agent holds none for this
+date any more. An upload corrects a day to anything except to there not having
+been one, and a day off recorded by mistake is exactly that.
+
+```console
+$ curl -X DELETE -H "Authorization: Bearer $KASL_TOKEN" http://127.0.0.1:8080/api/v1/days/2026-08-14
+{"date":"2026-08-14","removed":true}
+```
+
+The day goes with its pauses and the tasks of that date. A
+[report](/kasl-server/reference/reports-and-approval/) of it reads as one whose day
+changed, a manager's note stays, and a
+[closed pay period](/kasl-server/reference/pay-periods/) keeps its figures. A
+second request answers `"removed": false`, so a retry is safe. Servers older than
+0.39 answer `404`.
+
 **`POST /api/v1/days/batch`** — upload a backlog. The body is `{"days": [...]}`
 with the same day objects, and the answer reports each one:
 
@@ -67,7 +83,12 @@ $ curl -H "Authorization: Bearer $KASL_TOKEN" http://127.0.0.1:8080/api/v1/agent
 {"user_name":"kirill","agent_name":"laptop","api_version":"v1","server_version":"0.14.1"}
 ```
 
-Refused with `401` for a token that is unknown, revoked, or belongs to a
+**`GET /api/v1/agent/calendar?year=2026`** — the
+[production calendar](/kasl-server/reference/the-calendar-and-the-norm/) of a
+year and the installation's full day, as an administrator entered them, so the
+machine counts a holiday the way the server does.
+
+Each is refused with `401` for a token that is unknown, revoked, or belongs to a
 deactivated account - the same answer the upload routes give, because a token
 that cannot write must not be able to read a name off the installation either.
 
@@ -79,5 +100,6 @@ should never report a break as recorded by a server that did not store it.
 A malformed day is refused with `400` and a reason naming the field
 (`{"error":"tasks[0]: completeness must be between 0 and 100"}`); an
 unrecognized, revoked or deactivated token gets `401`. The reasoning behind all
-of this is in [ADR 0004](https://github.com/lacodda/kasl-server/blob/main/docs/adr/0004-the-ingest-contract.md)
-and [ADR 0005](https://github.com/lacodda/kasl-server/blob/main/docs/adr/0005-deletions-and-backfill.md).
+of this is in [ADR 0004](https://github.com/lacodda/kasl-server/blob/main/docs/adr/0004-the-ingest-contract.md),
+[ADR 0005](https://github.com/lacodda/kasl-server/blob/main/docs/adr/0005-deletions-and-backfill.md)
+and [ADR 0040](https://github.com/lacodda/kasl-server/blob/main/docs/adr/0040-a-day-can-be-taken-back.md).

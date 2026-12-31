@@ -55,6 +55,9 @@ pub mod action {
     pub const REPORT_RETURNED: &str = "report.returned";
     pub const DAY_APPROVAL_CHANGED: &str = "reports.approval_changed";
     pub const WEBHOOK_TESTED: &str = "webhook.tested";
+    /// A day taken back by the agent of the person it was filed for: the whole
+    /// day is gone, so this is where it is said to have been (ADR 0040).
+    pub const DAY_REMOVED: &str = "day.removed";
     pub const HOURS_EXPORTED: &str = "hours.exported";
     /// A standing export: from here on the hours its owner may see can be
     /// read from a dashboard. Stands for every read the token makes, which are
