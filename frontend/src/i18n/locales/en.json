@@ -10,6 +10,7 @@
     "submit": "Sign in",
     "submitting": "Signing in…",
     "failed": "Wrong email or password",
+    "slowed": "Too many attempts for this account. Wait half a minute and try again.",
     "unavailable": "The server is not answering. Try again in a moment."
   },
   "nav": {

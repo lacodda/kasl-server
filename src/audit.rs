@@ -41,6 +41,10 @@ pub mod action {
     pub const DEPARTMENT_ASSIGNED: &str = "department.assigned";
     pub const LOGIN_SUCCEEDED: &str = "auth.login";
     pub const LOGIN_FAILED: &str = "auth.login_failed";
+    /// Ten wrong passwords in a row for one address: from here an attempt is
+    /// taken every half a minute, and the refused ones are not written down
+    /// (ADR 0042).
+    pub const LOGIN_SLOWED: &str = "auth.login_slowed";
     pub const PASSWORD_CHANGED: &str = "auth.password_changed";
     pub const SESSIONS_ENDED: &str = "auth.sessions_ended";
     pub const PRIVACY_LEVEL_CHANGED: &str = "privacy.level_changed";

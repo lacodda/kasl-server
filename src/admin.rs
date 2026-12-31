@@ -26,6 +26,7 @@ use crate::{
     calendar::Norm,
     employment::{self, Employment},
     error::ApiError,
+    guesses::{self, Verdict},
     login::CurrentUser,
     model::UserRole,
     notifications::{self, NotificationKind},
@@ -167,7 +168,7 @@ pub async fn create_user(State(state): State<AppState>, user: CurrentUser, Json(
         return Err(ApiError::bad_request("that does not look like an email address"));
     }
     let password_hash = match new.password.as_deref() {
-        Some(password) => Some(hash_new_password(password)?),
+        Some(password) => Some(hash_new_password(password).await?),
         None => None,
     };
     // The local part until someone sets a real one - the same default the
@@ -234,7 +235,7 @@ pub async fn update_user(
     }
 
     let password_hash = match patch.password.as_deref() {
-        Some(password) => Some(hash_new_password(password)?),
+        Some(password) => Some(hash_new_password(password).await?),
         None => None,
     };
 
@@ -450,11 +451,19 @@ pub async fn change_own_password(State(state): State<AppState>, user: CurrentUse
     let Some(stored) = stored else {
         return Err(ApiError::new(StatusCode::CONFLICT, "this account has no password to change"));
     };
-    if !session::verify_password(&change.current, &stored) {
+    // A borrowed laptop is as good a place to guess from as the login form, so
+    // the attempts are counted - apart from the form's, or a stranger there
+    // could keep this person from changing it.
+    let guesser = format!("signed in: {}", user.user_id);
+    if let Verdict::Wait(seconds) = state.guesses.attempt(&guesser) {
+        return Err(ApiError::wait(seconds, "too many wrong passwords"));
+    }
+    if !guesses::verify(change.current, stored).await? {
         return Err(ApiError::new(StatusCode::UNAUTHORIZED, "the current password is wrong"));
     }
+    state.guesses.forget(&guesser);
 
-    let hash = hash_new_password(&change.new)?;
+    let hash = hash_new_password(&change.new).await?;
     sqlx::query("UPDATE users SET password_hash = $1 WHERE id = $2")
         .bind(&hash)
         .bind(user.user_id)
@@ -522,11 +531,11 @@ impl Reader {
 }
 
 /// Hashes a password after checking it is long enough to be one.
-fn hash_new_password(password: &str) -> Result<String, ApiError> {
+async fn hash_new_password(password: &str) -> Result<String, ApiError> {
     if password.chars().count() < MIN_PASSWORD_LENGTH {
         return Err(ApiError::bad_request(format!("the password must be at least {MIN_PASSWORD_LENGTH} characters")));
     }
-    session::hash_password(password).map_err(Into::into)
+    guesses::hash(password.to_string()).await.map_err(Into::into)
 }
 
 /// The prefix of an agent token, which writes somebody's days.
@@ -591,11 +600,11 @@ mod tests {
         assert_ne!(token, generate_token(AGENT_TOKEN_PREFIX), "two tokens must never be the same");
     }
 
-    #[test]
-    fn a_short_password_is_refused_before_it_is_hashed() {
-        let error = hash_new_password("short").expect_err("seven characters is not a password");
+    #[tokio::test]
+    async fn a_short_password_is_refused_before_it_is_hashed() {
+        let error = hash_new_password("short").await.expect_err("seven characters is not a password");
         assert!(error.to_string().contains("at least 8"), "{error}");
-        assert!(hash_new_password("just long enough").is_ok());
+        assert!(hash_new_password("just long enough").await.is_ok());
     }
 
     #[test]
@@ -612,13 +621,7 @@ mod tests {
 
     #[test]
     fn a_manager_reads_and_an_employee_does_not() {
-        let user = |role| CurrentUser {
-            session_id: Uuid::nil(),
-            user_id: Uuid::nil(),
-            role,
-            finance: false,
-            email: "someone@example.test".to_string(),
-        };
+        let user = |role| CurrentUser::stand_in(role, false);
         assert!(require_manager_or_admin(&user(UserRole::Admin)).is_ok());
         assert!(require_manager_or_admin(&user(UserRole::Manager)).is_ok());
         assert!(require_manager_or_admin(&user(UserRole::Employee)).is_err());

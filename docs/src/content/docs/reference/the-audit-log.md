@@ -96,7 +96,9 @@ Filter with `actor_id`, `target_id`, `action`, `since`, `until`, and page with
 never as a value; a password change is recorded as having happened. A failed
 sign-in keeps the address that was tried — a run of them against one account is
 the thing worth seeing — but never the password, which is often a real one
-belonging to somewhere else.
+belonging to somewhere else. After ten in a row for one address its attempts
+[begin to wait](/kasl-server/guides/signing-in/), which is one
+`auth.login_slowed`; the attempts refused while they wait are not recorded.
 
 **There is no route to delete from it.** Not for old entries, not for a date
 range. A journal the watched party can erase is not a journal, and the

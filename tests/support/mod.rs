@@ -197,9 +197,11 @@ pub struct TestServer {
     /// The configuration the router is built with. The defaults, unless a
     /// test gives it destinations to send to.
     config: kasl_server::config::Config,
-    /// What this server has counted, across every request a test sends - the
-    /// router is built per request, the recorder once.
+    /// What this server has counted, to hand the timed tasks a test starts.
     recorder: std::sync::Arc<kasl_server::metrics::Recorder>,
+    /// Built with the first request and kept, as a running server keeps what
+    /// it remembers between them.
+    router: std::sync::OnceLock<axum::Router>,
 }
 
 impl TestServer {
@@ -221,6 +223,7 @@ impl TestServer {
             db: Some(db),
             config: kasl_server::config::Config::defaults_for_database(String::new()),
             recorder: Default::default(),
+            router: Default::default(),
         };
         server.provision("employee@example.test", &server.token).await;
         Some(server)
@@ -236,6 +239,7 @@ impl TestServer {
             db: Some(db),
             config: kasl_server::config::Config::defaults_for_database(String::new()),
             recorder: Default::default(),
+            router: Default::default(),
         }
     }
 
@@ -256,6 +260,7 @@ impl TestServer {
     /// The same server, sending events to these destinations.
     pub fn with_webhooks(mut self, webhooks: kasl_server::webhooks::Webhooks) -> Self {
         self.config.webhooks = webhooks;
+        self.router = Default::default();
         self
     }
 
@@ -270,7 +275,9 @@ impl TestServer {
     }
 
     fn router(&self) -> axum::Router {
-        kasl_server::app::router_with(self.pool.clone(), &self.config, self.recorder.clone())
+        self.router
+            .get_or_init(|| kasl_server::app::router_with(self.pool.clone(), &self.config, self.recorder.clone()))
+            .clone()
     }
 
     /// Adds another agent and returns its token.
@@ -385,6 +392,22 @@ impl TestServer {
             .map(str::to_string);
         let (status, body) = read_response(response).await;
         (status, cookie, body)
+    }
+
+    /// GETs a path with one header, as it is.
+    pub async fn get_with_header_named(&self, path: &str, name: &str, value: &str) -> (StatusCode, Value) {
+        let request = Request::get(path).header(name, value).body(Body::empty()).expect("the request should build");
+        read_response(self.router().oneshot(request).await.expect("the router should answer")).await
+    }
+
+    /// POSTs JSON as nobody in particular, for what the answer's headers say.
+    pub async fn post_for_headers(&self, path: &str, body: Value) -> (StatusCode, axum::http::HeaderMap) {
+        let request = Request::post(path)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string()))
+            .expect("the request should build");
+        let response = self.router().oneshot(request).await.expect("the router should answer");
+        (response.status(), response.headers().clone())
     }
 
     /// GETs a path carrying a cookie, which may be a full `Set-Cookie` value -

@@ -419,6 +419,13 @@ async fn every_setting_and_every_counter_comes_back() {
         "every setting comes back, not the defaults"
     );
 
+    // Except which installation it is: a copy brought up beside the original
+    // on one machine would share its session cookie.
+    let which = "SELECT installation FROM settings WHERE singleton";
+    let here: uuid::Uuid = sqlx::query_scalar(which).fetch_one(&server.pool).await.expect("the settings row");
+    let there: uuid::Uuid = sqlx::query_scalar(which).fetch_one(&fresh.pool).await.expect("the settings row");
+    assert_ne!(here, there);
+
     // A new audit entry after the restore is recorded: its id comes after the
     // restored ones instead of colliding with the first of them.
     let second = TestServer::wrap(fresh);

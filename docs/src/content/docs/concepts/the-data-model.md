@@ -12,7 +12,7 @@ kasl's own model, so a reader who knows the agent recognizes it:
 | `sessions` | Browser sign-ins; a token hash each, never the token |
 | `departments` | Groups of people, each naming the manager who runs it |
 | `audit_log` | Who did what, to whom, and when; append-only |
-| `settings` | One row: the installation's own settings - how much detail it stores, what a full day is, when to alert, whether days are approved |
+| `settings` | One row: the installation's own settings - how much detail it stores, what a full day is, when to alert, whether days are approved - and the number that tells it from another installation on the same machine |
 | `agents` | Installed kasl instances; a token hash each, never the token |
 | `workdays` | One row per person per date: when the day started and ended, and - under a coarse privacy level - how much of it was paused |
 | `pauses` | Idle stretches and manual breaks inside a day |

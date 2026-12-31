@@ -16,6 +16,7 @@ use argon2::{
     password_hash::{PasswordHasher, PasswordVerifier, phc::PasswordHash},
 };
 use sqlx::PgPool;
+use tokio::sync::OnceCell;
 use uuid::Uuid;
 
 use crate::{
@@ -29,9 +30,34 @@ use crate::{
 /// enough that a forgotten laptop stops being a way in.
 pub const SESSION_LIFETIME_DAYS: i64 = 14;
 
-/// The cookie the browser carries. Named for the product so it is obvious in a
-/// developer console which server put it there.
+/// What the names of our cookies begin with. Named for the product so it is
+/// obvious in a developer console which server put it there.
 pub const SESSION_COOKIE: &str = "kasl_session";
+
+/// The name of the cookie this installation gives a browser:
+/// `kasl_session_1f0c9a3e`.
+///
+/// A browser keeps cookies by host and pays no attention to the port, so two
+/// installations on one machine would otherwise hand each other's sessions
+/// back and forth, each sign-in ending the other.
+#[derive(Debug, Default)]
+pub struct CookieName(OnceCell<String>);
+
+impl CookieName {
+    /// Asked of the database once: an installation does not become another one
+    /// while it runs.
+    pub async fn get(&self, pool: &PgPool) -> Result<&str> {
+        let name = self.0.get_or_try_init(|| async {
+            let installation: Uuid = sqlx::query_scalar("SELECT installation FROM settings WHERE singleton")
+                .fetch_one(pool)
+                .await
+                .context("failed to read which installation this is")?;
+            let short: String = installation.simple().to_string().chars().take(8).collect();
+            anyhow::Ok(format!("{SESSION_COOKIE}_{short}"))
+        });
+        Ok(name.await?)
+    }
+}
 
 /// Hashes a password for storage.
 pub fn hash_password(password: &str) -> Result<String> {

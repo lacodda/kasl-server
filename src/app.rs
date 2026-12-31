@@ -13,8 +13,8 @@ use sqlx::PgPool;
 use tower_http::trace::TraceLayer;
 
 use crate::{
-    admin, alerts, audit, auth, bi, calendar, config::Config, demo, department, employment, export, heartbeat, heatmap, ingest, login, me, metrics, notes,
-    notifications, pay, privacy, read_token, reports, signals, team, timesheet, web, webhooks,
+    admin, alerts, audit, auth, bi, browser, calendar, config::Config, demo, department, employment, export, guesses::Guesses, heartbeat, heatmap, ingest,
+    login, me, metrics, notes, notifications, pay, privacy, read_token, reports, session::CookieName, signals, team, timesheet, web, webhooks,
 };
 
 #[derive(Clone)]
@@ -32,6 +32,11 @@ pub struct AppState {
     pub recorder: Arc<metrics::Recorder>,
     /// The bank whose exchange rates are fetched, when the operator named one.
     pub bank: Option<pay::feed::Bank>,
+    /// Who has been trying which address, for the two places that take a
+    /// password (ADR 0042).
+    pub guesses: Arc<Guesses>,
+    /// What this installation calls its session cookie.
+    pub cookie: Arc<CookieName>,
 }
 
 /// Builds the router with the operator's limits applied, counting into
@@ -306,11 +311,16 @@ pub fn router_with(pool: PgPool, config: &Config, recorder: Arc<metrics::Recorde
             webhooks: Arc::new(config.webhooks.clone()),
             recorder: recorder.clone(),
             bank: config.rates,
+            guesses: Arc::default(),
+            cookie: Arc::default(),
         })
         // Inside the routing, so the route that answered is known by its
         // pattern; every request is counted, the refused and the unmatched
         // included.
         .layer(middleware::from_fn_with_state(recorder, metrics::track))
+        // Outside the counting's reach on purpose: a request refused for the
+        // page it came from never got as far as a route.
+        .layer(middleware::from_fn(browser::guard))
         // A body larger than this is refused before it is buffered: backfilling
         // a year and attacking the server look identical up to the size.
         .layer(DefaultBodyLimit::max(config.max_body_bytes))

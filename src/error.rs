@@ -7,7 +7,7 @@
 
 use axum::{
     Json,
-    http::StatusCode,
+    http::{StatusCode, header},
     response::{IntoResponse, Response},
 };
 use serde_json::json;
@@ -17,6 +17,8 @@ use serde_json::json;
 pub struct ApiError {
     status: StatusCode,
     message: String,
+    /// Seconds after which the same request is worth sending again.
+    retry_after: Option<u64>,
 }
 
 impl ApiError {
@@ -24,6 +26,7 @@ impl ApiError {
         Self {
             status,
             message: message.into(),
+            retry_after: None,
         }
     }
 
@@ -31,6 +34,15 @@ impl ApiError {
     /// it rather than retry.
     pub fn bad_request(message: impl Into<String>) -> Self {
         Self::new(StatusCode::BAD_REQUEST, message)
+    }
+
+    /// Not now. In the header for a program, and in the words for a person.
+    pub fn wait(seconds: u64, what: &str) -> Self {
+        let unit = if seconds == 1 { "second" } else { "seconds" };
+        Self {
+            retry_after: Some(seconds),
+            ..Self::new(StatusCode::TOO_MANY_REQUESTS, format!("{what}; try again in {seconds} {unit}"))
+        }
     }
 
     /// Whose fault this was. A batch reads it to tell a day it should give up
@@ -56,7 +68,11 @@ impl IntoResponse for ApiError {
             return (self.status, Json(json!({ "error": "internal server error" }))).into_response();
         }
 
-        (self.status, Json(json!({ "error": self.message }))).into_response()
+        let mut response = (self.status, Json(json!({ "error": self.message }))).into_response();
+        if let Some(seconds) = self.retry_after {
+            response.headers_mut().insert(header::RETRY_AFTER, seconds.into());
+        }
+        response
     }
 }
 

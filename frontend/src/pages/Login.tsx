@@ -28,7 +28,8 @@ export function Login({ demo = false }: { demo?: boolean }) {
       // same answer on purpose, so the form must not guess which it was.
       // Anything else is the server being unreachable, and saying so is more
       // useful than "wrong password" to someone whose password is right.
-      setError(failure instanceof ApiError && failure.isUnauthorized ? t('login.failed') : t('login.unavailable'))
+      const status = failure instanceof ApiError ? failure.status : undefined
+      setError(t(status === 401 ? 'login.failed' : status === 429 ? 'login.slowed' : 'login.unavailable'))
       setSubmitting(false)
     }
   }

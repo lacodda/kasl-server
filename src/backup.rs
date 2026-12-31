@@ -395,7 +395,9 @@ async fn insert(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, table: &'static 
         // setting is `NOT NULL`, so a null in the file never means "no value".
         let assignments: Vec<String> = columns
             .iter()
-            .filter(|column| *column != "singleton")
+            // Which installation this is stays: a copy brought up beside the
+            // original is another one, and a browser has to tell them apart.
+            .filter(|column| !["singleton", "installation"].contains(&column.as_str()))
             .map(|column| {
                 let column = column.replace('"', "\"\"");
                 format!("\"{column}\" = coalesce((r).\"{column}\", {SETTINGS}.\"{column}\")")

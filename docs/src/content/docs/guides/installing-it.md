@@ -37,6 +37,9 @@ Two more things before this holds a team's hours:
 - **Put it behind HTTPS** and set `KASL_SECURE_COOKIES=true`. Over plain
   `http://` the session cookie cannot carry `Secure`, which is why the compose
   file ships with it off — convenient for a trial, wrong for anything real.
+  Browsers also tell a server [which page a request came from](/kasl-server/guides/signing-in/)
+  only over HTTPS. The policy for the page - its own scripts, its own server,
+  no frames - goes with every answer; a proxy needs to add nothing.
 - **Take backups.** See below; the database's volume is the only copy until you
   do.
 

@@ -54,6 +54,73 @@ async fn a_wrong_password_and_an_unknown_email_are_the_same_answer() {
 }
 
 #[tokio::test]
+async fn guessing_at_a_password_is_slowed_down_and_written_down_once() {
+    let Some(server) = TestServer::start().await else { return };
+    server.add_admin("boss@example.test", PASSWORD).await;
+    let (_, cookie, _) = server.login("boss@example.test", PASSWORD).await;
+
+    for address in ["boss@example.test", "nobody@example.test"] {
+        for attempt in 0..10 {
+            let (status, _, _) = server.login(address, "not the password").await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED, "{address}, attempt {attempt}");
+        }
+        // The right password waits with the rest: a refusal that let it through
+        // would tell a guesser which one it was.
+        for password in ["not the password", PASSWORD] {
+            let (status, _, body) = server.login(address, password).await;
+            assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{address}: {body}");
+            assert!(body["error"].as_str().unwrap().contains("try again in"), "{body}");
+        }
+    }
+
+    let (status, _) = server.get_with_cookie("/api/v1/auth/me", cookie.as_deref()).await;
+    assert_eq!(status, StatusCode::OK, "nobody already signed in is touched by it");
+
+    let entries: Vec<(String, i64)> =
+        sqlx::query_as("SELECT action, count(*) FROM audit_log WHERE actor_email = 'nobody@example.test' GROUP BY action ORDER BY action")
+            .fetch_all(&server.pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        entries,
+        [("auth.login_failed".to_string(), 10), ("auth.login_slowed".to_string(), 1)],
+        "the refused ones are not in the log"
+    );
+}
+
+#[tokio::test]
+async fn the_wait_is_in_the_header_too() {
+    let Some(server) = TestServer::start().await else { return };
+    let body = serde_json::json!({"email": "nobody@example.test", "password": "guess"});
+    for _ in 0..10 {
+        server.login("nobody@example.test", "guess").await;
+    }
+    let (status, headers) = server.post_for_headers("/api/v1/auth/login", body).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    let seconds: u64 = headers["retry-after"].to_str().unwrap().parse().unwrap();
+    assert!((1..=30).contains(&seconds), "{seconds}");
+}
+
+#[tokio::test]
+async fn guessing_the_current_password_is_slowed_apart_from_the_login_form() {
+    let Some(server) = TestServer::start().await else { return };
+    server.add_admin("boss@example.test", PASSWORD).await;
+    let (_, cookie, _) = server.login("boss@example.test", PASSWORD).await;
+    let change = |current: &str| serde_json::json!({"current": current, "new": "another long password"});
+
+    // A stranger at the login form does not keep this person from changing it.
+    for _ in 0..11 {
+        server.login("boss@example.test", "not the password").await;
+    }
+    for _ in 0..10 {
+        let (status, _, _) = server.post_with_cookie("/api/v1/auth/password", cookie.as_deref(), change("wrong")).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+    let (status, _, _) = server.post_with_cookie("/api/v1/auth/password", cookie.as_deref(), change(PASSWORD)).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[tokio::test]
 async fn an_account_without_a_password_cannot_be_signed_into() {
     let Some(server) = TestServer::start().await else { return };
 
@@ -78,6 +145,48 @@ async fn a_protected_route_refuses_a_caller_without_a_session() {
         let (status, _) = server.get_with_cookie("/api/v1/auth/me", cookie.as_deref()).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED, "{label} must not be let in");
     }
+}
+
+#[tokio::test]
+async fn two_installations_on_one_machine_keep_their_sessions_apart() {
+    let (Some(real), Some(demo)) = (TestServer::start().await, TestServer::start().await) else {
+        return;
+    };
+    let mut jar = Vec::new();
+    for server in [&real, &demo] {
+        server.add_admin("boss@example.test", PASSWORD).await;
+        let (_, cookie, _) = server.login("boss@example.test", PASSWORD).await;
+        jar.push(cookie.unwrap().split(';').next().unwrap().to_string());
+    }
+    let name = |cookie: &str| cookie.split('=').next().unwrap().to_string();
+    assert_ne!(name(&jar[0]), name(&jar[1]), "a browser keeps cookies by host, whatever the port");
+
+    // What the browser sends either of them, in either order.
+    for sent in [jar.join("; "), format!("{}; {}", jar[1], jar[0])] {
+        for server in [&real, &demo] {
+            let (status, body) = server.get_with_header_named("/api/v1/auth/me", "cookie", &sent).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+        }
+    }
+    // One from before 0.39 is still good.
+    let old = format!("kasl_session={}", jar[0].split_once('=').unwrap().1);
+    assert_eq!(real.get_with_header_named("/api/v1/auth/me", "cookie", &old).await.0, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn opening_the_page_begins_the_fortnight_anew() {
+    let Some(server) = TestServer::start().await else { return };
+    server.add_admin("boss@example.test", PASSWORD).await;
+    let (_, cookie, _) = server.login("boss@example.test", PASSWORD).await;
+    let given = cookie.unwrap();
+
+    let (status, headers, _) = server.get_file_with_cookie("/api/v1/auth/me", Some(&given)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        headers["set-cookie"].to_str().unwrap(),
+        given,
+        "the same cookie with its whole life ahead of it"
+    );
 }
 
 #[tokio::test]
