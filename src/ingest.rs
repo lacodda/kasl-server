@@ -338,7 +338,7 @@ async fn store_day(
         0
     };
 
-    if let Some(ended_at) = day.ended_at.map(|at| at)
+    if let Some(ended_at) = day.ended_at
         && was_closed != Some(true)
         && is_news(day, now)
         && webhooks.anyone_hears(EventKind::DayClosed)
@@ -558,7 +558,7 @@ async fn upsert_workday(tx: &mut Transaction<'_, Postgres>, user_id: Uuid, day: 
     .bind(user_id)
     .bind(day.date)
     .bind(day.started_at)
-    .bind(day.ended_at.map(|at| at))
+    .bind(day.ended_at)
     .bind(pause_totals.map(|totals| totals.count))
     .bind(pause_totals.map(|totals| totals.seconds))
     .bind(day.kind)
@@ -583,7 +583,7 @@ async fn replace_pauses(tx: &mut Transaction<'_, Postgres>, workday_id: Uuid, pa
         sqlx::query("INSERT INTO pauses (workday_id, started_at, ended_at, duration_seconds, manual, reason) VALUES ($1, $2, $3, $4, $5, $6)")
             .bind(workday_id)
             .bind(pause.started_at)
-            .bind(pause.ended_at.map(|at| at))
+            .bind(pause.ended_at)
             .bind(pause.duration_seconds)
             .bind(pause.manual)
             .bind(pause.reason.as_deref())

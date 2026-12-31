@@ -163,22 +163,26 @@ impl Add<Days> for Date {
     type Output = Self;
 
     fn add(self, days: Days) -> Self {
-        // In hours, because a length of time is what the calendar saturates by.
-        Self(
-            self.0
-                .saturating_add(SignedDuration::from_hours(days.0.saturating_mul(24).clamp(-FAR_IN_HOURS, FAR_IN_HOURS))),
-        )
+        Self(self.0.saturating_add(days.length()))
     }
 }
 
 /// More hours than the calendar has.
 const FAR_IN_HOURS: i64 = 24 * 366 * 20_000;
 
+impl Days {
+    /// In hours, because a length of time is what the calendar saturates by.
+    /// A day is twenty-four of them here: UTC has no other kind.
+    fn length(self) -> SignedDuration {
+        SignedDuration::from_hours(self.0.saturating_mul(24).clamp(-FAR_IN_HOURS, FAR_IN_HOURS))
+    }
+}
+
 impl Sub<Days> for Date {
     type Output = Self;
 
     fn sub(self, days: Days) -> Self {
-        self + Days(days.0.saturating_neg())
+        Self(self.0.saturating_sub(days.length()))
     }
 }
 
@@ -395,12 +399,11 @@ impl Sub<SignedDuration> for Moment {
     }
 }
 
-/// A day is twenty-four hours here: UTC has no other kind.
 impl Add<Days> for Moment {
     type Output = Self;
 
     fn add(self, days: Days) -> Self {
-        self + SignedDuration::from_hours(days.0.saturating_mul(24).clamp(-FAR_IN_HOURS, FAR_IN_HOURS))
+        self + days.length()
     }
 }
 
@@ -408,7 +411,7 @@ impl Sub<Days> for Moment {
     type Output = Self;
 
     fn sub(self, days: Days) -> Self {
-        self + Days(days.0.saturating_neg())
+        self - days.length()
     }
 }
 

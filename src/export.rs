@@ -423,13 +423,13 @@ fn to_xlsx(tables: &[Table], title: &str) -> Result<Vec<u8>, XlsxError> {
                         sheet.write_number_with_format(row, col, value.to_f64().unwrap_or(0.0), &share)?;
                     }
                     Cell::Date(value) => {
-                        sheet.write_date_with_format(row, col, &value.to_jiff(), &date)?;
+                        sheet.write_date_with_format(row, col, value.to_jiff(), &date)?;
                     }
                     // A cell holds no zone. The header says UTC, and the value
                     // is the UTC wall clock - the date column beside it is the
                     // employee's own (ADR 0003).
                     Cell::Instant(value) => {
-                        sheet.write_datetime_with_format(row, col, &value.utc(), &instant)?;
+                        sheet.write_datetime_with_format(row, col, value.utc(), &instant)?;
                     }
                     Cell::Flag(flag) => {
                         sheet.write_boolean(row, col, *flag)?;
