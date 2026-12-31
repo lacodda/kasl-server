@@ -394,6 +394,32 @@ impl TestServer {
         (status, cookie, body)
     }
 
+    /// Any request at all, and the whole of its answer.
+    pub async fn ask(
+        &self,
+        method: &str,
+        path: &str,
+        who: Option<(header::HeaderName, &str)>,
+        body: Option<&Value>,
+    ) -> (StatusCode, axum::http::HeaderMap, Vec<u8>) {
+        let mut request = Request::builder().method(method).uri(path);
+        if let Some((name, value)) = who {
+            request = request.header(name, value);
+        }
+        let request = match body {
+            Some(body) => request.header(header::CONTENT_TYPE, "application/json").body(Body::from(body.to_string())),
+            None => request.body(Body::empty()),
+        };
+        let response = self
+            .router()
+            .oneshot(request.expect("the request should build"))
+            .await
+            .expect("the router should answer");
+        let (status, headers) = (response.status(), response.headers().clone());
+        let body = response.into_body().collect().await.expect("the body should arrive").to_bytes().to_vec();
+        (status, headers, body)
+    }
+
     /// GETs a path with one header, as it is.
     pub async fn get_with_header_named(&self, path: &str, name: &str, value: &str) -> (StatusCode, Value) {
         let request = Request::get(path).header(name, value).body(Body::empty()).expect("the request should build");
