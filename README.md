@@ -89,15 +89,12 @@ can be seen before an agent is installed anywhere.
 - **A privacy policy the server enforces.** Three levels of detail, applied on
   the way in - a field a level excludes never reaches the database.
 - **Pay from the hours tracked.** Hourly, daily or a salary prorated by the
-  norm, with piecework on top, in any ISO currency, version by version - a
-  raise never reaches back into the months before it - and what it earned,
-  date by date, with daily, weekly and rest-day overtime. Computed from the
-  tracker, not from a timesheet taken on trust; bonuses and deductions by
-  hand, each with its reason; and pay periods that close, so money already
-  paid never moves. Everybody can ask the API what their own month has
-  earned so far, and where it is heading. Whoever keeps the pay has a section for it: the team at
-  once, a raise for several people shown person by person before it is
-  recorded, and a closed period beside what its dates would come to now.
+  norm, with overtime, piecework, bonuses and deductions, in any ISO currency.
+  Every version of the terms is kept, so a raise never reaches back.
+- **Periods that close.** Money already paid never moves, and a closed period
+  stands beside what its dates would come to now. Whoever keeps the pay has a
+  section for the team at once; everybody can ask the API what their own month
+  has earned so far, and where it is heading.
 - **Roles and departments.** Admins, managers and employees, with visibility
   rules that keep a manager inside their own department - and the pay behind
   a privilege of its own that no role gives, the administrator's included;
@@ -126,11 +123,9 @@ including backups and the administrator account: [Installing it](https://lacodda
 
 ## Status
 
-v0.38.1, in daily use on a small team's own stand. Everything above holds end
-to end - ingest, dashboards, the calendar and the norm, alerts in the web UI
-and in chat, notices, notes, approval, exports, the monthly timesheet, the BI
-API, server metrics, the team's pay from terms to closed periods, access to pay
-apart from the roles, and the phone layout. What landed in each version:
+v0.38.1, in daily use on a small team's own stand: everything above works end to
+end, and `/api/v1` is settled. One's own pay has no page yet, only the API. What
+landed in each version:
 [CHANGELOG](https://github.com/lacodda/kasl-server/blob/main/CHANGELOG.md).
 
 ## Documentation
