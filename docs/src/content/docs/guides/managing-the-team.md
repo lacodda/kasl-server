@@ -67,8 +67,7 @@ Missing from a list is reported the same afternoon.
 Deleting a department leaves its people unfiled rather than deleting them, and
 an employee cannot be made to run one — they could not see it, so it would
 silently have no working head. Issuing an agent token stays with the
-administrator: it is the authority to write someone's history, and there is no
-audit log until the next milestone.
+administrator: it is the authority to write someone's history.
 
 **An administrator sets an initial password and hands it over; the person
 changes it** with `POST /auth/password`, which requires the current one. The
@@ -83,6 +82,9 @@ Some things follow from a change rather than being asked for separately:
   had. When the real leaving date was another day, record it in their
   [employment](/kasl-server/reference/employment/) first - the switch then
   leaves it as it is.
+- Somebody whose leaving is recorded ahead is switched off
+  [on that day](/kasl-server/reference/employment/#a-leaving-recorded-ahead),
+  without anybody remembering to.
 - Changing your own password ends every *other* session and keeps the one you
   are using.
 - The last administrator cannot be demoted or deactivated — the only way back

@@ -80,6 +80,10 @@ pub struct Version {
     /// The share of a full day owed from `effective_from`; `None` when the
     /// person is not employed from it.
     pub work_rate: Option<Decimal>,
+    /// The account is switched off once `effective_from` has come (ADR 0038).
+    pub close_account: bool,
+    /// When it was.
+    pub account_closed_at: Option<DateTime<Utc>>,
     pub note: Option<String>,
     /// `None` where the server wrote the version itself.
     pub recorded_by: Option<Uuid>,
@@ -168,11 +172,16 @@ impl Employment {
         before.or_else(|| ordered.iter().find_map(|span| span.work_rate)).unwrap_or(Decimal::ONE)
     }
 
+    /// The versions, in no particular order.
+    pub fn spans(&self) -> &[Span] {
+        &self.spans
+    }
+
     /// One person's history.
-    pub async fn load(pool: &PgPool, user_id: Uuid) -> Result<Self, ApiError> {
+    pub async fn load<'c>(executor: impl PgExecutor<'c>, user_id: Uuid) -> Result<Self, ApiError> {
         let spans = sqlx::query_as("SELECT id, effective_from, work_rate FROM employment WHERE user_id = $1")
             .bind(user_id)
-            .fetch_all(pool)
+            .fetch_all(executor)
             .await?;
         Ok(Self::new(spans))
     }
@@ -206,6 +215,8 @@ pub struct Checked {
     pub effective_from: Option<NaiveDate>,
     /// `None` records that the person is not employed from the date.
     pub work_rate: Option<Decimal>,
+    /// Switch the account off once the date has come (ADR 0038).
+    pub close_account: bool,
     pub note: Option<String>,
 }
 
@@ -219,13 +230,14 @@ where
     E: PgExecutor<'c>,
 {
     sqlx::query_scalar(
-        "INSERT INTO employment (user_id, effective_from, work_rate, note, recorded_by)
-         VALUES ($1, $2, $3, $4, $5)
+        "INSERT INTO employment (user_id, effective_from, work_rate, close_account, note, recorded_by)
+         VALUES ($1, $2, $3, $4, $5, $6)
          RETURNING id",
     )
     .bind(user_id)
     .bind(version.effective_from)
     .bind(version.work_rate)
+    .bind(version.close_account)
     .bind(version.note.as_deref())
     .bind(recorded_by)
     .fetch_one(executor)
@@ -246,11 +258,14 @@ pub fn on_switch(employment: &Employment, today: NaiveDate, active: bool) -> Opt
         (false, true) => Some(Checked {
             effective_from: Some(today),
             work_rate: None,
+            // The switch this records is what closed it.
+            close_account: false,
             note: Some("Account deactivated".to_string()),
         }),
         (true, false) => Some(Checked {
             effective_from: Some(today),
             work_rate: Some(employment.share_as_of(today)),
+            close_account: false,
             note: Some("Account reactivated".to_string()),
         }),
         _ => None,
@@ -292,6 +307,10 @@ pub struct VersionView {
     pub status: Status,
     /// The share of a full day; absent when the person is not employed.
     pub work_rate: Option<Decimal>,
+    /// Whether the account is switched off once `effective_from` has come.
+    pub close_account: bool,
+    /// When the server did that, if it has.
+    pub account_closed_at: Option<DateTime<Utc>>,
     pub note: Option<String>,
     pub state: Standing,
     pub recorded_at: DateTime<Utc>,
@@ -325,6 +344,11 @@ pub struct NewVersion {
     /// share must not be taken for somebody leaving.
     #[serde(default = "employed_by_default")]
     pub employed: bool,
+    /// Whether the account is switched off once the date has come. Left out, a
+    /// leaving recorded ahead closes the account and one recorded after the
+    /// fact does not: by then the account is what the administrator made it.
+    #[serde(default)]
+    pub close_account: Option<bool>,
     #[serde(default)]
     pub note: Option<String>,
 }
@@ -334,17 +358,29 @@ fn employed_by_default() -> bool {
 }
 
 impl NewVersion {
-    /// Everything a version says, checked before anything is written.
-    pub fn check(self) -> Result<Checked, ApiError> {
+    /// Everything a version says, checked before anything is written. `today`
+    /// is what tells a leaving recorded ahead from one recorded after it.
+    pub fn check(self, today: NaiveDate) -> Result<Checked, ApiError> {
         let work_rate = match (self.work_rate, self.employed) {
             (Some(_), false) => return Err(ApiError::bad_request("somebody not employed owes no share: leave work_rate out")),
             (None, true) => return Err(ApiError::bad_request("give the share of a full day as work_rate, or \"employed\": false")),
             (None, false) => None,
             (Some(share), true) => Some(parse_share(share)?),
         };
+        let close_account = match (self.close_account, self.effective_from) {
+            (Some(true), _) if self.employed => {
+                return Err(ApiError::bad_request(
+                    "close_account goes with \"employed\": false: an account is closed when somebody leaves",
+                ));
+            }
+            (Some(true), None) => return Err(ApiError::bad_request("close_account needs a date to close the account on: give effective_from")),
+            (Some(asked), _) => asked,
+            (None, from) => !self.employed && from.is_some_and(|date| date > today),
+        };
         Ok(Checked {
             effective_from: self.effective_from,
             work_rate,
+            close_account,
             note: clean_note(self.note)?,
         })
     }
@@ -367,9 +403,10 @@ fn parse_share(share: Decimal) -> Result<Decimal, ApiError> {
 /// Every version of a person's employment, newest start first.
 async fn versions_of(pool: &PgPool, user_id: Uuid) -> Result<Vec<Version>, ApiError> {
     Ok(sqlx::query_as(
-        "SELECT e.id, e.user_id, e.effective_from, e.work_rate, e.note,
+        "SELECT e.id, e.user_id, e.effective_from, e.work_rate, e.close_account, c.closed_at AS account_closed_at, e.note,
                 e.recorded_by, r.display_name AS recorded_by_name, e.recorded_at
          FROM employment e
+         LEFT JOIN account_closures c ON c.version_id = e.id
          LEFT JOIN users r ON r.id = e.recorded_by
          WHERE e.user_id = $1
          ORDER BY e.effective_from DESC NULLS LAST, e.id DESC",
@@ -405,6 +442,8 @@ pub async fn history_of(pool: &PgPool, user_id: Uuid) -> Result<History, ApiErro
                 effective_from: version.effective_from,
                 status: if version.work_rate.is_some() { Status::Employed } else { Status::NotEmployed },
                 work_rate: version.work_rate,
+                close_account: version.close_account,
+                account_closed_at: version.account_closed_at,
                 note: version.note.clone(),
                 state: history::standing(version, &versions, today),
                 recorded_at: version.recorded_at,
@@ -446,8 +485,16 @@ pub async fn record(
     Json(input): Json<NewVersion>,
 ) -> Result<impl IntoResponse, ApiError> {
     user.require_admin()?;
-    let version = input.check()?;
+    let version = input.check(Norm::today(&state.pool).await?)?;
     let email = crate::pay::terms::email_of(&state.pool, target).await?;
+    // Said now, while somebody is there to read it, rather than on a morning two
+    // weeks from here when the account would be left on without a word.
+    if version.close_account && crate::admin::is_last_admin(&state.pool, target).await? {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "this is the only administrator; promote someone else first, or send \"close_account\": false to keep the account on",
+        ));
+    }
 
     let id = write(&state.pool, target, &version, Some(user.user_id)).await?;
     let history = history_of(&state.pool, target).await?;
@@ -469,6 +516,7 @@ pub async fn record(
             "effective_from": version.effective_from,
             "work_rate": version.work_rate,
             "employed": version.work_rate.is_some(),
+            "close_account": version.close_account,
             "corrects": corrects,
         }))
         .record(&state.pool)
@@ -600,16 +648,47 @@ mod tests {
             effective_from: Some(date("2026-12-01")),
             work_rate: work_rate.map(decimal),
             employed,
+            close_account: None,
             note: None,
         };
-        assert_eq!(new(Some("0.5"), true).check().unwrap().work_rate, Some(decimal("0.5")));
-        assert_eq!(new(None, false).check().unwrap().work_rate, None);
-        assert!(new(Some("0.5"), false).check().is_err());
-        assert!(new(None, true).check().is_err(), "a forgotten share is not leaving");
-        assert!(new(Some("2.5"), true).check().is_err());
-        assert!(new(Some("-0.1"), true).check().is_err());
-        assert!(new(Some("0.3333"), true).check().is_err(), "a fourth place would be rounded away");
-        assert!(new(Some("0.333"), true).check().is_ok());
+        assert_eq!(new(Some("0.5"), true).check(date("2026-11-30")).unwrap().work_rate, Some(decimal("0.5")));
+        assert_eq!(new(None, false).check(date("2026-11-30")).unwrap().work_rate, None);
+        assert!(new(Some("0.5"), false).check(date("2026-11-30")).is_err());
+        assert!(new(None, true).check(date("2026-11-30")).is_err(), "a forgotten share is not leaving");
+        assert!(new(Some("2.5"), true).check(date("2026-11-30")).is_err());
+        assert!(new(Some("-0.1"), true).check(date("2026-11-30")).is_err());
+        assert!(
+            new(Some("0.3333"), true).check(date("2026-11-30")).is_err(),
+            "a fourth place would be rounded away"
+        );
+        assert!(new(Some("0.333"), true).check(date("2026-11-30")).is_ok());
+    }
+
+    #[test]
+    fn a_leaving_recorded_ahead_closes_the_account_and_one_after_the_fact_does_not() {
+        let leaving = |from: Option<&str>, employed: bool, close_account: Option<bool>| {
+            NewVersion {
+                effective_from: from.map(date),
+                work_rate: employed.then_some(Decimal::ONE),
+                employed,
+                close_account,
+                note: None,
+            }
+            .check(date("2026-11-30"))
+            .map(|version| version.close_account)
+        };
+        assert!(leaving(Some("2026-12-01"), false, None).unwrap(), "tomorrow is ahead");
+        assert!(
+            !leaving(Some("2026-11-30"), false, None).unwrap(),
+            "today, the account is what the administrator made it"
+        );
+        assert!(!leaving(None, false, None).unwrap(), "not taken on yet is not leaving");
+        assert!(!leaving(Some("2026-12-01"), true, None).unwrap(), "a change of share closes nothing");
+        // Said outright, it is what was said.
+        assert!(!leaving(Some("2026-12-01"), false, Some(false)).unwrap());
+        assert!(leaving(Some("2026-11-30"), false, Some(true)).unwrap());
+        assert!(leaving(Some("2026-12-01"), true, Some(true)).is_err(), "somebody who stays keeps their account");
+        assert!(leaving(None, false, Some(true)).is_err(), "there is no date to close it on");
     }
 
     #[test]

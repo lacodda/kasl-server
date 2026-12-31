@@ -320,6 +320,7 @@ async fn serve(pool: sqlx::PgPool, config: config::Config) -> Result<()> {
     // tasks' runs land in the same `/metrics` (ADR 0026).
     let recorder = std::sync::Arc::new(kasl_server::metrics::Recorder::new());
     kasl_server::alerts::run_sweeps(pool.clone(), webhooks.clone(), recorder.clone());
+    kasl_server::leaving::run(pool.clone(), recorder.clone());
 
     // Named at startup, by label and kind and never by address: "is the
     // design channel wired up" should be answerable from the log, and the

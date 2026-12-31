@@ -21,10 +21,10 @@ reasoning is in
 $ curl -H "Cookie: kasl_session=..." http://127.0.0.1:8080/api/v1/users/9dce4dd0-.../employment
 {"user_id":"9dce4dd0-...","as_of":"2026-11-30","employed":true,"work_rate":0.5,
  "versions":[
-   {"id":7,"effective_from":"2026-09-21","status":"employed","work_rate":0.5,"note":"moved to half time",
-    "state":"current","recorded_at":"2026-09-18T10:12:00Z","recorded_by":{"id":"...","name":"Sam Whitfield"}},
-   {"id":3,"effective_from":null,"status":"employed","work_rate":1,"note":null,
-    "state":"ended","recorded_at":"2026-08-14T09:00:00Z","recorded_by":null}]}
+   {"id":7,"effective_from":"2026-09-21","status":"employed","work_rate":0.5,
+    "close_account":false,"account_closed_at":null,"note":"moved to half time","state":"current","recorded_at":"2026-09-18T10:12:00Z","recorded_by":{"id":"...","name":"Sam Whitfield"}},
+   {"id":3,"effective_from":null,"status":"employed","work_rate":1,
+    "close_account":false,"account_closed_at":null,"note":null,"state":"ended","recorded_at":"2026-08-14T09:00:00Z","recorded_by":null}]}
 ```
 
 | Field | What it is |
@@ -33,6 +33,8 @@ $ curl -H "Cookie: kasl_session=..." http://127.0.0.1:8080/api/v1/users/9dce4dd0
 | `effective_from` | the first date a version applies to; **`null` is from the start** - every date before the first dated version |
 | `status` | `employed`, or `not_employed` - they left, or were not taken on yet |
 | `work_rate` | the share of a full day; absent when not employed |
+| `close_account` | the account is switched off [once the date has come](#a-leaving-recorded-ahead) |
+| `account_closed_at` | when the server did that; `null` until it has |
 | `state` | `current`, `upcoming`, `ended` or `superseded`, as on [pay terms](/kasl-server/reference/pay-terms/) |
 | `recorded_by` | who entered it; `null` where the server wrote it itself |
 
@@ -57,10 +59,11 @@ history says what was entered by mistake and when it was put right.
 | `effective_from` | a date, or `null` for "from the start". **Required either way**: a forgotten date must not be read as reaching back over everything |
 | `work_rate` | the share of a full day, `0` to `2`, at most three decimal places - half time is `0.5`, and stays half when the installation's day changes. `0` is somebody on the books who owes no hours |
 | `employed` | `false` records that the person is not employed from the date; `work_rate` is then left out. Defaults to `true` |
+| `close_account` | with `"employed": false`: whether [the account is switched off](#a-leaving-recorded-ahead) once the date has come. Left out, it is when the date is after today |
 | `note` | why, up to 500 characters; read by the person too |
 
 A share with `"employed": false`, neither a share nor `"employed": false`, a
-fourth decimal place, or a field the server does not know are each refused with
+`close_account` for somebody who stays, a fourth decimal place, or a field the server does not know are each refused with
 a `400` or `422`, and nothing is written.
 
 ## What a date owes
@@ -109,6 +112,38 @@ so throwing it writes the history too:
 Versions starting after today are left as they are. The account and the
 employment are different facts: a recovery command that lets an administrator
 back in touches only the account.
+
+### A leaving recorded ahead
+
+Notice is given weeks before the last day, and the server carries it out:
+
+```json
+{"effective_from": "2026-11-20", "employed": false, "note": "Left"}
+```
+
+recorded on the 6th, switches the account off on the 20th. Sessions end, and
+agents and read tokens are refused, as when an administrator throws the switch.
+[The audit log](/kasl-server/reference/the-audit-log/) records `user.left` with no actor - the version it names
+says who decided it.
+
+- **At noon UTC on the day**, when the date has begun in every time zone. By then the day
+  before is over everywhere, so nobody is locked out of the evening of their
+  last day with its hours still to be sent. Hours sent later than that are
+  refused. For an account that has to stop at a given minute, deactivate it.
+- **A leaving taken back closes nothing.** Record the share they go on with from
+  the same date, and the leaving is `superseded`; a new leaving with a later
+  date takes its place.
+- **Once.** Somebody let back in afterwards stays in.
+- **Not at all**, with `"close_account": false`: they left, and keep their account to
+  read their last pay. A leaving dated today or earlier leaves the account
+  alone too, unless `"close_account": true` is said.
+- **Never the only administrator.** Recording it is refused with a `409` until
+  somebody else is one.
+
+The reasoning is in
+[ADR 0038](https://github.com/lacodda/kasl-server/blob/main/docs/adr/0038-a-leaving-recorded-ahead-is-carried-out.md).
+Leavings recorded before 0.39 close nothing; record one again, with the same
+date, to have it carried out.
 
 ## Who reads it
 

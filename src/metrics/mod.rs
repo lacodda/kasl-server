@@ -73,16 +73,20 @@ pub enum Task {
     /// The pass that fetches a bank's exchange rates (ADR 0036). Runs only
     /// where the operator named a bank.
     RateFetch,
+    /// The pass that switches off the accounts of people whose leaving,
+    /// recorded ahead, has come (ADR 0038).
+    AccountClosing,
 }
 
 impl Task {
-    pub const ALL: [Task; 3] = [Task::AlertSweep, Task::WebhookDispatch, Task::RateFetch];
+    pub const ALL: [Task; 4] = [Task::AlertSweep, Task::WebhookDispatch, Task::RateFetch, Task::AccountClosing];
 
     pub fn name(self) -> &'static str {
         match self {
             Task::AlertSweep => "alert_sweep",
             Task::WebhookDispatch => "webhook_dispatch",
             Task::RateFetch => "rate_fetch",
+            Task::AccountClosing => "account_closing",
         }
     }
 }

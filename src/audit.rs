@@ -30,6 +30,10 @@ use crate::{app::AppState, error::ApiError, login::CurrentUser};
 pub mod action {
     pub const USER_CREATED: &str = "user.created";
     pub const USER_UPDATED: &str = "user.updated";
+    /// An account the server switched off itself, on the date its leaving was
+    /// recorded for (ADR 0038). No actor: the version it names says who decided
+    /// it, and when.
+    pub const USER_LEFT: &str = "user.left";
     pub const AGENT_ISSUED: &str = "agent.issued";
     pub const AGENT_REVOKED: &str = "agent.revoked";
     pub const DEPARTMENT_CREATED: &str = "department.created";

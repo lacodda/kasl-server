@@ -77,8 +77,11 @@ active administrator.
 `employment.recorded`, with the version, its start, the share and whether the
 person is employed - the share is not money. Deactivating or reactivating an
 account that writes a version says so in its `user.updated` entry
-(`employment_version`). Entries written before 0.34 carry
-`calendar.work_rate_changed`, the route the history replaced.
+(`employment_version`). An account the server switched off itself, on the day a
+[leaving recorded ahead](/kasl-server/reference/employment/#a-leaving-recorded-ahead)
+came, is `user.left` with no actor and the same `employment_version`. Entries
+written before 0.34 carry `calendar.work_rate_changed`, the route the history
+replaced.
 
 Filter with `actor_id`, `target_id`, `action`, `since`, `until`, and page with
 `limit` (500 at most) and `offset`. "Everything that happened to this person" is

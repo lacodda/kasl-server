@@ -562,7 +562,7 @@ fn looks_like_an_email(candidate: &str) -> bool {
 }
 
 /// Whether this user is the only administrator left standing.
-async fn is_last_admin(pool: &sqlx::PgPool, target: Uuid) -> Result<bool, ApiError> {
+pub(crate) async fn is_last_admin(pool: &sqlx::PgPool, target: Uuid) -> Result<bool, ApiError> {
     let others: i64 = sqlx::query_scalar("SELECT count(*) FROM users WHERE role = 'admin' AND active AND id <> $1")
         .bind(target)
         .fetch_one(pool)

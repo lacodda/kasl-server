@@ -42,7 +42,7 @@ use std::io::{BufRead, Write};
 /// from here, so a backup of an installation's production calendar restored as
 /// an installation with no calendar at all - a full header, a plausible row
 /// count, and the norms silently wrong on every holiday.
-pub const TABLES: [&str; 26] = [
+pub const TABLES: [&str; 27] = [
     "users",
     "departments",
     "agents",
@@ -60,6 +60,9 @@ pub const TABLES: [&str; 26] = [
     // screen is computed from it, and nothing else in the file can say when
     // somebody was hired or left (ADR 0030).
     "employment",
+    // The leavings the server has acted on. Without them a restore would
+    // switch off again whoever was let back in after theirs (ADR 0038).
+    "account_closures",
     // What each unit of piecework pays and the units entered. Typed in by an
     // administrator, like the terms (ADR 0031). The corrections point at the
     // entries they replace, checked at commit, so the rows' order is free.

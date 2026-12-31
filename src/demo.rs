@@ -816,6 +816,7 @@ pub async fn seed(pool: &PgPool, now: DateTime<Utc>) -> Result<Seeded> {
         let version = employment::Checked {
             effective_from: None,
             work_rate: Some(share.parse().expect("the part-time table holds decimals")),
+            close_account: false,
             note: Some("Part time since she joined".to_string()),
         };
         employment::write(&mut *tx, *id, &version, Some(administrator))

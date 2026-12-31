@@ -24,6 +24,7 @@ pub mod heatmap;
 pub mod history;
 pub mod import;
 pub mod ingest;
+pub mod leaving;
 pub mod login;
 pub mod me;
 pub mod metrics;
