@@ -487,7 +487,10 @@ async fn the_person_is_told_of_new_terms_and_never_of_the_amount() {
     // A toast is read over a shoulder: neither a rate nor the currency it is
     // in may be anywhere in what an agent is handed.
     for notice in &notices {
-        let text = notice.to_string();
+        // But for the moment it was written: 20:56:31.751122 is no rate.
+        let mut said = notice.clone();
+        said["created_at"].take();
+        let text = said.to_string();
         for amount in ["31.75", "3175", "32.25", "USD", "hourly"] {
             assert!(!text.contains(amount), "a notice carries {amount}: {text}");
         }
