@@ -132,6 +132,11 @@ libc = "0.2.191"
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1.34"
 
+# In place of musl's own allocator, which holds one lock for every thread
+# (docs/adr/0045).
+[target.'cfg(target_env = "musl")'.dependencies]
+mimalloc = "3.7"
+
 [dev-dependencies]
 http-body-util = "0.1.5"
 tower = { version = "0.5.3", features = ["util"] }

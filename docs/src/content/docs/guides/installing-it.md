@@ -60,6 +60,23 @@ $ docker compose -f docker-compose.prod.yml up -d --build
 In both cases the database publishes no port — only the server reaches it, over
 the compose network — and the server runs as an unprivileged user.
 
+## Without Docker
+
+Every [release page](https://github.com/lacodda/kasl-server/releases) carries
+the same server as one file: for Windows, and for any Linux on amd64 or arm64.
+It needs a PostgreSQL to keep its data in and is told where by
+`DATABASE_URL`, with the rest of [the settings](/kasl-server/reference/configuration/)
+in its environment too:
+
+```console
+$ DATABASE_URL=postgres://kasl:...@localhost:5432/kasl ./kasl-server
+```
+
+The Linux file asks the machine for nothing but a kernel. It finds a database by
+its address, by `/etc/hosts` and by DNS; one known only as `something.local` it
+does not. Running it as a service, and backing up before an upgrade, are yours
+to arrange here: the script below is for a container.
+
 ## Upgrading
 
 `tools/upgrade.sh` moves an installation to another release in one step:

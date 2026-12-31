@@ -1,0 +1,105 @@
+name: Build
+
+# The release archives, built one way for every caller: release.yml on a tag,
+# ci.yml on every push - so a tag never meets a build path for the first time.
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows:
+    name: x86_64-pc-windows-msvc
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: ./.github/actions/prepare
+      - name: Build
+        run: cargo build --release
+      - name: Package
+        shell: pwsh
+        run: |
+          $name = "kasl-server-${{ github.ref_name }}-x86_64-pc-windows-msvc"
+          New-Item -ItemType Directory $name | Out-Null
+          Copy-Item "target/release/kasl-server.exe", "LICENSE", "README.md" $name
+          Compress-Archive -Path $name -DestinationPath "$name.zip"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package-x86_64-pc-windows-msvc
+          path: kasl-server-*.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  # One archive for every Linux (docs/adr/0045): linked statically, it asks the
+  # machine for a kernel and nothing else.
+  linux:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+          # Built natively on GitHub's arm runner rather than cross-compiled.
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: kasl
+          POSTGRES_PASSWORD: kasl
+          POSTGRES_DB: kasl
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U kasl -d kasl"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+      - uses: ./.github/actions/prepare
+      - name: Take the C compiler for a static build
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - name: Build
+        run: cargo build --release --target ${{ matrix.target }}
+      # Anything it is linked to is something a machine may not have. And it
+      # serves where a build against GitHub's own Ubuntu would not start: on an
+      # old Debian, and on Alpine, which has no glibc at all.
+      - name: Serve from it on other Linuxes
+        run: |
+          built="$PWD/target/${{ matrix.target }}/release"
+          file "$built/kasl-server" | grep -E 'static(ally|-pie) linked'
+          for image in debian:10 ubuntu:20.04 fedora:latest alpine:latest; do
+            echo "$image"
+            docker run --rm -d --name kasl --network host -v "$built:/built:ro" \
+              -e DATABASE_URL=postgres://kasl:kasl@127.0.0.1:5432/kasl -e KASL_SERVER_ADDR=127.0.0.1:8080 \
+              "$image" /built/kasl-server
+            curl -fsS --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:8080/health ||
+              { docker logs kasl; exit 1; }
+            curl -fsS http://127.0.0.1:8080/ | grep -q '<div id="root"'
+            docker stop kasl > /dev/null
+          done
+      - name: Package
+        run: |
+          name="kasl-server-${{ github.ref_name }}-${{ matrix.target }}"
+          mkdir "$name"
+          cp "target/${{ matrix.target }}/release/kasl-server" LICENSE README.md "$name"
+          tar czf "$name.tar.gz" "$name"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package-${{ matrix.target }}
+          path: kasl-server-*.tar.gz
+          if-no-files-found: error
+          retention-days: 7

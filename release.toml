@@ -46,8 +46,8 @@ manifest = "Cargo.toml"
 [page]
 assets = [
     "kasl-server-{tag}-x86_64-pc-windows-msvc.zip",
-    "kasl-server-{tag}-x86_64-unknown-linux-gnu.tar.gz",
-    "kasl-server-{tag}-aarch64-unknown-linux-gnu.tar.gz",
+    "kasl-server-{tag}-x86_64-unknown-linux-musl.tar.gz",
+    "kasl-server-{tag}-aarch64-unknown-linux-musl.tar.gz",
 ]
 
 # The stand is moved onto the release's image once it is published: turnout's

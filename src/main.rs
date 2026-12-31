@@ -6,6 +6,12 @@ use sqlx::postgres::PgPoolOptions;
 use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
 
+/// The Linux archives are linked with musl, whose allocator is slow for a
+/// program of many threads.
+#[cfg(target_env = "musl")]
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 /// Team server for kasl.
 ///
 /// Runs the server when given no subcommand, which is what a container's
