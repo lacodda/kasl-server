@@ -28,7 +28,7 @@ included, so the loop is closed end to end.
 ```console
 $ docker compose up -d
 $ curl http://127.0.0.1:8080/health
-{"database":"ok","demo":false,"status":"ok","version":"0.38.1"}
+{"database":"ok","demo":false,"status":"ok","version":"0.39.0"}
 
 # On Ivan's laptop, where kasl has been keeping their days.
 $ kasl server push
@@ -123,7 +123,7 @@ including backups and the administrator account: [Installing it](https://lacodda
 
 ## Status
 
-v0.38.1, in daily use on a small team's own stand: everything above works end to
+v0.39.0, in daily use on a small team's own stand: everything above works end to
 end, and `/api/v1` is settled. One's own pay has no page yet, only the API. What
 landed in each version:
 [CHANGELOG](https://github.com/lacodda/kasl-server/blob/main/CHANGELOG.md).

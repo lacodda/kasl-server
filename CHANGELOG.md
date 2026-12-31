@@ -2,6 +2,47 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.39.0] - 2026-12-31
+
+### Bug Fixes
+- Name sign-ins and alerts in the manifest
+- Leave a day open long enough at any hour
+
+### Build
+- Link the Linux archives statically
+
+### CI
+- Say once how the web UI is built for a binary
+
+### Dependencies
+- Dowel-ui 1.6.1 with its copies, lucide-react 1.98
+- Take the patch releases of the week
+
+### Documentation
+- Lead from an empty machine to the first day on screen
+- Shorten what the README says of pay and add llms.txt
+
+### Features
+- Switch an account off on the day its leaving comes
+- Exchange keys a quantum computer does not give away
+- Let an agent take a day back and read the calendar
+- Show the line's opening screen while the page loads
+- Slow down guesses and refuse changes from other pages
+- Keep an alpha away from latest and a team's stand
+- Open on the team for whoever has no days of their own
+
+### Refactoring
+- Keep dates and moments in types of our own, over jiff
+- Step days by a length of time in both directions
+
+### Style
+- Keep the crate's own imports in one group
+
+### Testing
+- Hold /api/v1 to what it promises
+- Do not read a rate out of a timestamp
+- Give days to one account, not to every one
+
 ## [0.38.1] - 2026-12-30
 
 ### Bug Fixes

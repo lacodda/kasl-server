@@ -15,7 +15,7 @@ $ curl -o docker-compose.yml \
 $ printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -base64 24)" > .env
 $ docker compose up -d
 $ curl http://127.0.0.1:8080/health
-{"database":"ok","demo":false,"status":"ok","version":"0.38.1"}
+{"database":"ok","demo":false,"status":"ok","version":"0.39.0"}
 ```
 
 The first run makes an administrator and prints the password once:
@@ -69,9 +69,9 @@ their days:
 $ kasl server connect --url http://192.0.2.10:8080
 $ kasl server status
 Configured server: http://192.0.2.10:8080
-http://192.0.2.10:8080 is kasl-server 0.38.1
+http://192.0.2.10:8080 is kasl-server 0.39.0
 Connected as Ivan Petrov (agent 'ivan-laptop')
-server 0.38.1 · api v1 · ok
+server 0.39.0 · api v1 · ok
 privacy level full: This server stores your working hours, every interruption with the reason you gave
 for it, and the tasks you logged with their comments. `kasl server manifest` has the whole of it.
 Pulse: off - the server is not told whether you are working right now. `kasl server pulse enable` turns it on.

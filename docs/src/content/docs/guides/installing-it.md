@@ -30,7 +30,7 @@ database seeds a fictional team — see [The demo](/kasl-server/guides/the-demo/
 
 The image is `ghcr.io/lacodda/kasl-server`, built for amd64 and arm64, so the
 same compose file works on a laptop and on a Raspberry Pi. Pin a version in
-production (`KASL_VERSION=0.38.1`); `latest`, the newest finished release, is
+production (`KASL_VERSION=0.39.0`); `latest`, the newest finished release, is
 for a first look. `alpha` is the newest of anything, a next major version in
 the making included: run it beside the server your team relies on, never in its
 place, because there is no way back from a database an alpha has migrated.
@@ -84,7 +84,7 @@ to arrange here: the script below is for a container.
 ```console
 $ curl -o upgrade.sh \
     https://raw.githubusercontent.com/lacodda/kasl-server/main/tools/upgrade.sh
-$ sh upgrade.sh 0.38.1
+$ sh upgrade.sh 0.39.0
 upgrade: the data copied aside to /srv/kasl/backups/pre-0.32.0-20261114T160000Z.jsonl
 upgrade: 0.31.0 -> 0.32.0, answering on port 8080
 ```
