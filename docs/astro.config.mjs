@@ -46,8 +46,54 @@ export default defineConfig({
 					items: [{ autogenerate: { directory: 'guides' } }],
 				},
 				{
+					// By hand, in the order a reader needs them: thirty pages in the
+					// alphabet's order put "Access to pay" first and the API ninth.
+					// tests/release_consistency.rs holds this to the folder.
 					label: 'Reference',
-					items: [{ autogenerate: { directory: 'reference' } }],
+					items: [
+						{
+							label: 'The API',
+							items: ['reference/every-endpoint', 'reference/api', 'reference/the-bi-api', 'reference/webhooks'],
+						},
+						{
+							label: "The team's hours",
+							items: [
+								'reference/the-teams-hours',
+								'reference/who-is-working-now',
+								'reference/where-to-look',
+								'reference/what-needs-attention',
+								'reference/the-month-as-a-shape',
+								'reference/the-timesheet',
+								'reference/reports-and-approval',
+								'reference/notes-on-a-day',
+								'reference/exporting-hours',
+								'reference/the-calendar-and-the-norm',
+								'reference/employment',
+							],
+						},
+						{
+							label: 'Your own page',
+							items: ['reference/reading-your-own-days', 'reference/what-you-are-told', 'reference/earnings'],
+						},
+						{
+							label: 'Pay',
+							collapsed: true,
+							items: [
+								'reference/access-to-pay',
+								'reference/pay-terms',
+								'reference/accruals',
+								'reference/piecework',
+								'reference/bonuses-and-deductions',
+								'reference/the-teams-pay',
+								'reference/pay-periods',
+								'reference/currencies-and-rates',
+							],
+						},
+						{
+							label: 'Running the server',
+							items: ['reference/configuration', 'reference/the-audit-log', 'reference/server-metrics'],
+						},
+					],
 				},
 				{
 					label: 'Concepts',

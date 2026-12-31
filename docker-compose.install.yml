@@ -55,8 +55,8 @@ services:
       # living in this file forever.
       KASL_ADMIN: ${KASL_ADMIN:-}
       KASL_ADMIN_EMAIL: ${KASL_ADMIN_EMAIL:-admin@kasl.local}
-      # Agent tokens are issued through the web UI. This is for seeding one
-      # before anybody has signed in.
+      # Agent tokens are issued over the API. This is for seeding one, as
+      # email:token, before anybody has signed in.
       KASL_AGENTS: ${KASL_AGENTS:-}
       # `true` once this is behind HTTPS. Over plain http a Secure cookie is
       # dropped by the browser, and signing in appears to do nothing at all.

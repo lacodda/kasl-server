@@ -19,30 +19,9 @@ $ curl -X DELETE http://127.0.0.1:8080/api/v1/agents/b749b090-... -H "Cookie: ka
 # 204; the same token now gets 401 from the ingest routes
 ```
 
-| Route | Who |
-| --- | --- |
-| `GET /users`, `GET /users/{id}/agents` | admin (everyone), manager (their departments) |
-| `GET /departments` | admin, manager |
-| `POST /departments`, `PATCH`/`DELETE /departments/{id}` | admin |
-| `PUT /users/{id}/department` | admin |
-| `POST /users`, `PATCH /users/{id}` | admin |
-| `POST /users/{id}/agents`, `DELETE /agents/{id}` | admin |
-| `GET /users/{id}/employment` | admin (everyone), manager (their departments) |
-| `POST /users/{id}/employment` | admin |
-| `GET /me/employment` | anyone signed in, for their own share of a full day |
-| `PUT /users/{id}/finance` | [finance](/kasl-server/reference/access-to-pay/) holders; an admin only while nobody active holds it |
-| `GET /finance/people` | [finance](/kasl-server/reference/access-to-pay/) holders |
-| `GET`/`POST /users/{id}/pay-terms` | [finance](/kasl-server/reference/access-to-pay/) holders |
-| `GET /me/pay-terms` | anyone signed in, for their own terms |
-| `GET`/`POST /users/{id}/piece-rates`, `GET`/`POST /users/{id}/piece-work` | [finance](/kasl-server/reference/access-to-pay/) holders |
-| `GET /me/piece-rates`, `GET /me/piece-work` | anyone signed in, for their own piecework |
-| `GET`/`POST /users/{id}/adjustments` | [finance](/kasl-server/reference/access-to-pay/) holders |
-| `GET /me/adjustments` | anyone signed in, for their own bonuses and deductions |
-| `GET`/`PUT /pay-periods/schedule`, `GET /pay-periods`, `POST /pay-periods/close`, `GET /pay-periods/{id}`, `POST /pay-periods/{id}/reopen` | [finance](/kasl-server/reference/access-to-pay/) holders |
-| `GET /users/{id}/accruals` | [finance](/kasl-server/reference/access-to-pay/) holders |
-| `GET /me/accruals` | anyone signed in, for what their own hours earned |
-| `POST /auth/password` | anyone signed in, for their own password |
-| `GET /audit` | admin |
+Only an administrator may do any of this. Which route answers whom is on
+[one page](/kasl-server/reference/every-endpoint/), and what each role sees and
+why is in [Who sees what](/kasl-server/concepts/who-sees-what/).
 
 **A manager reads their departments and changes nothing.** A department names its
 manager, and a person belongs to one:

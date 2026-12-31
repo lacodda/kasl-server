@@ -96,6 +96,25 @@ fn the_readme_shows_the_version_being_shipped() {
 }
 
 #[test]
+fn every_reference_page_is_in_the_sidebar() {
+    // The reference is listed by hand, so that a reader finds it in the order
+    // of its subjects. A page left out builds, is served, and is found by
+    // nobody; one listed and not there does not build.
+    let config = read("docs/astro.config.mjs");
+    let mut pages = 0;
+    for entry in fs::read_dir(repo_root().join("docs/src/content/docs/reference")).expect("the reference") {
+        let name = entry.expect("a page").file_name().into_string().expect("its name");
+        let page = name.trim_end_matches(".md");
+        assert!(
+            config.contains(&format!("'reference/{page}'")),
+            "{name} is in no group of docs/astro.config.mjs"
+        );
+        pages += 1;
+    }
+    assert!(pages > 25, "the reference has {pages} pages");
+}
+
+#[test]
 fn readme_is_not_duplicated() {
     // One README for every storefront. A second copy is where descriptions
     // start to drift; the frontend and docs milestones must reuse the root

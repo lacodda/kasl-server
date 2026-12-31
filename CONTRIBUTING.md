@@ -1,5 +1,27 @@
 # Contributing to kasl-server
 
+## Running it from a checkout
+
+Rust and Docker, for the database:
+
+```console
+$ docker compose up -d db
+$ export DATABASE_URL=postgres://kasl:kasl@localhost:5433/kasl
+$ export KASL_AGENTS=employee@example.com:agent-token
+$ cargo run
+```
+
+The database listens on 5433, leaving a PostgreSQL you may already run on 5432
+alone; `KASL_DB_PORT` moves it. The first run prints an administrator's
+password, and `KASL_AGENTS` gives one employee an agent, so a day can be posted
+without signing in:
+
+```console
+$ curl http://127.0.0.1:8080/api/v1/days/batch \
+    -H "Authorization: Bearer agent-token" -H "Content-Type: application/json" \
+    -d '{"days":[{"date":"2026-08-17","started_at":"2026-08-17T09:11:00-03:00","ended_at":"2026-08-17T17:40:00-03:00"}]}'
+```
+
 ## Working on the web UI
 
 ```console

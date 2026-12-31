@@ -424,7 +424,7 @@ fn stored_at(level: PrivacyLevel) -> Vec<Stored> {
 }
 
 /// The sessions and the audit log, as the manifest names them.
-const SIGN_INS: &str = "when you signed in on this page and last used it, every attempt with your address that failed - never the password, nor where it came from - and, in the audit log, each change made to your account or by you, and each time you downloaded other people's hours; readable by administrators";
+const SIGN_INS: &str = "when you signed in to the web page and last used it, every attempt with your address that failed - never the password, nor where it came from - and, in the audit log, each change made to your account or by you, and each time you downloaded other people's hours; readable by administrators";
 
 /// The alerts, as the manifest names them.
 const ALERTS: &str = "each time a rule of this installation noticed something about your days - your agent quiet, a day far past your norm, a day left open - with the figure behind it, how long it lasted and who answered it; you are told of each, and the manager of your department and administrators read them";

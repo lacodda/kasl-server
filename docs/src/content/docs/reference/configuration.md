@@ -33,9 +33,10 @@ The privacy level is deliberately not here. It is set through the API and the
 change is audited; an operator editing a file and restarting leaves nothing
 behind that says who loosened the policy or when.
 
-`KASL_AGENTS` is how the first agents get in while the admin UI does not exist
-yet: each entry becomes an employee and an agent holding that token's hash.
+`KASL_AGENTS` seeds agents without anybody signed in - for a script that brings
+an installation up: each entry becomes an employee and an agent holding that
+token's hash. The ordinary way is
+[a token issued by an administrator](/kasl-server/guides/managing-the-team/).
 Re-running with a changed token rotates it and revokes the old one. Tokens are
 secrets — pass them through your deployment's secret store, not a committed
-file — and the variable stops being the way in once tokens are issued from the
-UI.
+file.

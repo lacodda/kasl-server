@@ -16,7 +16,7 @@ $ curl -H "Authorization: Bearer $KASL_TOKEN" http://127.0.0.1:8080/api/v1/priva
            {"what":"tasks","detail":"what you logged: the name, your comment, and how complete you marked it"},
            {"what":"pause reasons","detail":"the text you type when you take a break by hand"},
            {"what":"account","detail":"your email, display name, role, department, ..."},
-           {"what":"sign-ins","detail":"when you signed in on this page and last used it, every attempt with your address that failed - never the password, nor where it came from - ...; readable by administrators"},
+           {"what":"sign-ins","detail":"when you signed in to the web page and last used it, every attempt with your address that failed - never the password, nor where it came from - ...; readable by administrators"},
            {"what":"alerts about you","detail":"each time a rule of this installation noticed something about your days - ..."},
            {"what":"live status","detail":"whether your agent currently reports you as working, on a break, ..."},
            {"what":"notes on your days","detail":"what a manager wrote on one of your days, who wrote it and when - ..."},
