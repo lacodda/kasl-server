@@ -45,3 +45,14 @@ export function destinations({ managesPeople, keepsThePay }: { managesPeople: bo
     { to: '/privacy', label: 'nav.privacy', icon: 'privacy' },
   ]
 }
+
+/**
+ * The screen a person arrives at: their own day, if they have any. Somebody who
+ * runs the server or keeps the books and tracks no time would be met by an
+ * empty week every morning, so they get what they came for instead.
+ */
+export function home({ hasDays, managesPeople, keepsThePay }: { hasDays: boolean; managesPeople: boolean; keepsThePay: boolean }): string {
+  if (hasDays) return '/day'
+  if (managesPeople) return '/team'
+  return keepsThePay ? '/pay' : '/day'
+}

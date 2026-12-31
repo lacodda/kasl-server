@@ -28,6 +28,8 @@ export interface Identity {
    * the route enforces, so the screen never restates it (ADR 0034).
    */
   may_give_finance: boolean
+  /** Whether days are kept of them, or a machine could send one. */
+  has_days: boolean
 }
 
 export type PrivacyLevel = 'full' | 'moderate' | 'coarse'

@@ -39,6 +39,34 @@ async fn signing_in_returns_a_cookie_that_opens_the_door() {
 }
 
 #[tokio::test]
+async fn whoever_signs_in_is_told_whether_days_are_kept_of_them() {
+    // It decides which screen opens: a week of one's own, or the team's for
+    // somebody who runs the server and tracks nothing.
+    let Some(server) = TestServer::start().await else { return };
+    server.add_admin("boss@example.test", PASSWORD).await;
+    let (_, cookie, _) = server.login("boss@example.test", PASSWORD).await;
+    let has_days = async || {
+        let (status, me) = server.get_with_cookie("/api/v1/auth/me", cookie.as_deref()).await;
+        assert_eq!(status, StatusCode::OK, "{me}");
+        me["has_days"].as_bool().unwrap()
+    };
+    assert!(!has_days().await);
+
+    // A machine that has sent nothing yet is going to.
+    server
+        .execute("INSERT INTO agents (user_id, name, token_hash) SELECT id, 'laptop', 'no-such-token' FROM users")
+        .await;
+    assert!(has_days().await);
+    // An imported history has days and no machine.
+    server.execute("DELETE FROM agents").await;
+    assert!(!has_days().await);
+    server
+        .execute("INSERT INTO workdays (user_id, date, started_at) SELECT id, '2026-08-17', '2026-08-17T09:00:00Z' FROM users")
+        .await;
+    assert!(has_days().await);
+}
+
+#[tokio::test]
 async fn a_wrong_password_and_an_unknown_email_are_the_same_answer() {
     let Some(server) = TestServer::start().await else { return };
     server.add_admin("boss@example.test", PASSWORD).await;

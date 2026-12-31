@@ -134,6 +134,7 @@
       "display_name": "text",
       "email": "text",
       "finance": "yes or no",
+      "has_days": "yes or no",
       "id": "id",
       "may_give_finance": "yes or no",
       "role": "text"

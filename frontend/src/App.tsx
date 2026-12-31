@@ -9,7 +9,7 @@ import { Login } from '@/pages/Login'
 import { Button } from '@/components/ui/button'
 import { Opening } from '@/components/Opening'
 import { ScreenBoundary } from '@/components/ScreenBoundary'
-import { destinations, type Destination } from '@/lib/navigation'
+import { destinations, home, type Destination } from '@/lib/navigation'
 
 /*
  * Every screen but the login is a file of its own.
@@ -122,9 +122,11 @@ export function App() {
           {/* Everybody's, and nobody else's: what the server told the person
               signed in. No tab - the bell in the header is the way in. */}
           <Route path="/notifications" element={<Notifications />} />
-          {/* An unknown path lands on the person's own week rather than on a
-              blank page. The manager's screens arrive with v0.13. */}
-          <Route path="*" element={<Navigate to="/day" replace />} />
+          {/* The door, and an unknown path: never a blank page. */}
+          <Route
+            path="*"
+            element={<Navigate to={home({ hasDays: user.has_days, managesPeople, keepsThePay: user.finance })} replace />}
+          />
         </Routes>
         </Suspense>
         </ScreenBoundary>

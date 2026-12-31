@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { destinations } from '@/lib/navigation'
+import { destinations, home } from '@/lib/navigation'
 import en from '@/i18n/locales/en.json'
 
 /*
@@ -65,5 +65,19 @@ describe('destinations', () => {
   it('leads every destination somewhere different', () => {
     const routes = destinations(everything).map((d) => d.to)
     expect(new Set(routes).size).toBe(routes.length)
+  })
+})
+
+describe('home', () => {
+  it('opens on the person\'s own day while they have any', () => {
+    for (const reader of [employee, manager, bookkeeper, everything]) expect(home({ hasDays: true, ...reader })).toBe('/day')
+  })
+
+  it('opens on what somebody with no days of their own came for', () => {
+    expect(home({ hasDays: false, ...manager })).toBe('/team')
+    expect(home({ hasDays: false, ...bookkeeper })).toBe('/pay')
+    expect(home({ hasDays: false, ...everything })).toBe('/team')
+    // A new employee whose kasl has sent nothing yet: the page that will fill.
+    expect(home({ hasDays: false, ...employee })).toBe('/day')
   })
 })

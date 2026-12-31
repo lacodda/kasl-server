@@ -30,8 +30,8 @@ $ docker compose logs server
   This is the only time it is shown. Sign in and change it.
 ```
 
-Open `http://127.0.0.1:8080` and sign in with it. There is nothing to see yet:
-an account nobody's kasl reports for has no days.
+Open `http://127.0.0.1:8080` and sign in with it: the team, with nobody in it
+yet.
 
 ## 2. Add a person and issue their token
 

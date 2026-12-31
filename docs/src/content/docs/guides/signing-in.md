@@ -18,11 +18,13 @@ set-cookie: kasl_session_1f0c9a3e=b7857303342e1a4b...; Path=/; HttpOnly; SameSit
 {"status":"ok"}
 
 $ curl -H "Cookie: kasl_session=b7857303342e1a4b..." http://127.0.0.1:8080/api/v1/auth/me
-{"id":"de836432-5dce-4705-9344-a65b356fc662","email":"boss@example.com","display_name":"boss@example.com","role":"admin","finance":true}
+{"id":"de836432-5dce-4705-9344-a65b356fc662","email":"boss@example.com","display_name":"boss@example.com","role":"admin",
+ "finance":true,"may_give_finance":true,"has_days":false}
 ```
 
 `POST /auth/logout` ends this session, `POST /auth/logout-everywhere` ends all of
-them, and `GET /auth/me` says who the caller is.
+them, and `GET /auth/me` says who the caller is and whether any days are kept of
+them.
 
 Sessions are rows in the database, not signed tokens. The query per request buys
 the thing a self-contained token cannot give: access ends when it is ended — the

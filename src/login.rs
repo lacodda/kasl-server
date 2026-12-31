@@ -41,6 +41,10 @@ pub struct Identity {
     /// Whether they may give that to somebody now: they hold it, or they
     /// administer an installation where nobody active does.
     pub may_give_finance: bool,
+    /// Whether days are kept of them, or could be: a machine reports for them
+    /// or did, or their history was imported. Whoever only runs the server has
+    /// none, and a page of their own hours to open on would always be empty.
+    pub has_days: bool,
 }
 
 /// An authenticated person, taken as a handler argument.
@@ -271,10 +275,15 @@ pub async fn logout_everywhere(State(state): State<AppState>, user: CurrentUser)
 /// pushed out by every request, and a browser that was given the cookie once
 /// would drop it a fortnight after the sign-in all the same.
 pub async fn me(State(state): State<AppState>, user: CurrentUser) -> Result<impl IntoResponse, ApiError> {
-    let display_name: String = sqlx::query_scalar("SELECT display_name FROM users WHERE id = $1")
-        .bind(user.user_id)
-        .fetch_one(&state.pool)
-        .await?;
+    let (display_name, has_days): (String, bool) = sqlx::query_as(
+        "SELECT display_name,
+                EXISTS (SELECT 1 FROM agents WHERE user_id = users.id)
+                OR EXISTS (SELECT 1 FROM workdays WHERE user_id = users.id)
+         FROM users WHERE id = $1",
+    )
+    .bind(user.user_id)
+    .fetch_one(&state.pool)
+    .await?;
 
     let cookie = state.cookie.get(&state.pool).await?;
     let renewed = [(header::SET_COOKIE, cookie_for(cookie, &user.token.0, state.secure_cookies))];
@@ -285,6 +294,7 @@ pub async fn me(State(state): State<AppState>, user: CurrentUser) -> Result<impl
         role: user.role,
         finance: user.finance,
         may_give_finance: crate::pay::access::may_give(&state.pool, &user).await?,
+        has_days,
     };
     Ok((renewed, Json(identity)))
 }

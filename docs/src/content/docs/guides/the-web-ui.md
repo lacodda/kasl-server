@@ -208,7 +208,8 @@ is fictional stays on the sheet, as it does on a screenshot.
 
 ## Loading a screen
 
-The page you land on - signing in, or **My day** - comes with the first load;
+Signing in opens **My day**, or the team for somebody who runs the server and
+tracks no time of their own. The way in and **My day** come with the first load;
 every other screen is fetched the first time you open it, so an employee's
 browser never downloads the manager's screens. The files are sent compressed to
 any browser that takes them so, with nothing to configure in front of the
