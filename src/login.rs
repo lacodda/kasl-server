@@ -277,7 +277,7 @@ pub async fn logout_everywhere(State(state): State<AppState>, user: CurrentUser)
 pub async fn me(State(state): State<AppState>, user: CurrentUser) -> Result<impl IntoResponse, ApiError> {
     let (display_name, has_days): (String, bool) = sqlx::query_as(
         "SELECT display_name,
-                EXISTS (SELECT 1 FROM agents WHERE user_id = users.id)
+                EXISTS (SELECT 1 FROM agents WHERE user_id = users.id AND revoked_at IS NULL)
                 OR EXISTS (SELECT 1 FROM workdays WHERE user_id = users.id)
          FROM users WHERE id = $1",
     )

@@ -57,9 +57,10 @@ async fn whoever_signs_in_is_told_whether_days_are_kept_of_them() {
         .execute("INSERT INTO agents (user_id, name, token_hash) SELECT id, 'laptop', 'no-such-token' FROM users WHERE role = 'admin'")
         .await;
     assert!(has_days().await);
-    // An imported history has days and no machine.
-    server.execute("DELETE FROM agents").await;
+    // One taken back before it sent a day never will.
+    server.execute("UPDATE agents SET revoked_at = now()").await;
     assert!(!has_days().await);
+    // An imported history has days and no machine.
     server
         .execute("INSERT INTO workdays (user_id, date, started_at) SELECT id, '2026-08-17', '2026-08-17T09:00:00Z' FROM users WHERE role = 'admin'")
         .await;
