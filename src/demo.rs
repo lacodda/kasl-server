@@ -68,6 +68,10 @@ const DOMAIN: &str = "example.com";
 /// How far back the history goes.
 const WEEKS: i64 = 8;
 
+/// How long a day stands open before the alert about it: the default of
+/// `alert_open_day_hours`, which a demo keeps.
+const OPEN_TOO_LONG: SignedDuration = SignedDuration::from_hours(16);
+
 /// How a person's days are shaped over the eight weeks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Pattern {
@@ -1654,10 +1658,19 @@ fn days_for(person: &Person, pattern: Pattern, index: u64, now: Moment) -> Vec<A
         // screen shows first. The day is turned open where it stands, so it
         // keeps its lunch and its tasks - what makes it stranded is the
         // missing `ended_at`, not an empty day.
-        let last_worked = days.iter_mut().rev().find(|day| day.kind == WorkdayKind::Work);
+        //
+        // And open for longer than the alert waits. In the first hours after
+        // midnight yesterday's day is fifteen hours old, and a demo seeded then
+        // showed nobody's day left open; the one before it is taken instead,
+        // with nothing recorded since.
+        let last_worked = days
+            .iter()
+            .rposition(|day| day.kind == WorkdayKind::Work && now_local.duration_since(day.start) >= OPEN_TOO_LONG);
         // Eight weeks of weekdays always hold one; without it there is simply
         // nothing to strand, and the person reads as steady.
-        if let Some(day) = last_worked {
+        if let Some(last) = last_worked {
+            days.truncate(last + 1);
+            let day = &mut days[last];
             day.end = None;
             // Pauses that ended: the ones inside the day that was actually
             // worked. An open pause would say somebody is on a break right now,
@@ -2019,6 +2032,23 @@ mod tests {
         assert_eq!(open.date, today);
         assert!(open.start <= now.local(person.offset()));
         assert_eq!(days.iter().filter(|day| day.end.is_none()).count(), 1);
+    }
+
+    #[test]
+    fn the_stranded_day_has_been_open_too_long_at_any_hour() {
+        // Shortly after midnight yesterday's day is not old enough for the
+        // alert it is there to raise, and the stand is born at any hour.
+        let person = person(Pattern::Stranded);
+        for hour in 0..24 {
+            for index in 0..10 {
+                let now = at("2026-10-07", &format!("{hour:02}:17:00"));
+                let days = days_for(person, Pattern::Stranded, index, now);
+                let open = days.iter().find(|day| day.end.is_none()).expect("one day is stranded");
+                let open_for = now.local(person.offset()).duration_since(open.start);
+                assert!(open_for >= OPEN_TOO_LONG, "at {hour}:17 (seed {index}) it is {open_for:?} old");
+                assert_eq!(days.last().map(|day| day.date), Some(open.date), "nothing after the day nobody closed");
+            }
+        }
     }
 
     #[test]
