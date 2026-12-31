@@ -8,7 +8,8 @@ recorded, pauses, and what the server knows about them right now. Managers and
 administrators only.
 
 ```console
-$ curl -H "Cookie: kasl_session=..."        "http://127.0.0.1:8080/api/v1/team/days?from=2026-08-24&to=2026-08-30"
+$ curl -H "Cookie: kasl_session=..." \
+    "http://127.0.0.1:8080/api/v1/team/days?from=2026-08-24&to=2026-08-30"
 {"from":"2026-08-24","to":"2026-08-30","privacy_level":"full","not_stored":[],"standard_hours":8,
  "members":[
    {"id":"c49ea6a8-...","display_name":"Anna","email":"anna@example.com","department":"Engineering",

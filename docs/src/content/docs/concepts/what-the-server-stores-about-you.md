@@ -125,7 +125,8 @@ a virtue: a timid default would silently start discarding data in installations
 already running. Narrowing is the deliberate act, and it is one request:
 
 ```console
-$ curl -X PUT -H "Cookie: kasl_session=..." -H "Content-Type: application/json"        -d '{"level":"moderate"}' http://127.0.0.1:8080/api/v1/privacy
+$ curl -X PUT -H "Cookie: kasl_session=..." -H "Content-Type: application/json" \
+    -d '{"level":"moderate"}' http://127.0.0.1:8080/api/v1/privacy
 ```
 
 Only an administrator may set it, and the change goes into the audit log with

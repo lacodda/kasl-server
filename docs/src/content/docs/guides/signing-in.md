@@ -10,7 +10,9 @@ token and are unaffected by any of this.
 $ kasl-server admin --email boss@example.com --password '...'
 admin boss@example.com is ready
 
-$ curl -i -X POST http://127.0.0.1:8080/api/v1/auth/login     -H "Content-Type: application/json"     -d '{"email":"boss@example.com","password":"..."}'
+$ curl -i -X POST http://127.0.0.1:8080/api/v1/auth/login \
+    -H "Content-Type: application/json" \
+    -d '{"email":"boss@example.com","password":"..."}'
 HTTP/1.1 200 OK
 set-cookie: kasl_session_1f0c9a3e=b7857303342e1a4b...; Path=/; HttpOnly; SameSite=Strict; Max-Age=1209600
 {"status":"ok"}
@@ -41,7 +43,9 @@ well, as it did before 0.39, and the examples in these docs use it.
 attempt is taken every half a minute and the rest are answered `429`:
 
 ```console
-$ curl -i -X POST http://127.0.0.1:8080/api/v1/auth/login     -H "Content-Type: application/json"     -d '{"email":"boss@example.com","password":"..."}'
+$ curl -i -X POST http://127.0.0.1:8080/api/v1/auth/login \
+    -H "Content-Type: application/json" \
+    -d '{"email":"boss@example.com","password":"..."}'
 HTTP/1.1 429 Too Many Requests
 retry-after: 27
 {"error":"too many attempts to sign in to this account; try again in 27 seconds"}

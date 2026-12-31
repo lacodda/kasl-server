@@ -1,9 +1,9 @@
 #!/bin/sh
 # Assembles what `turnout deploy` uploads to a stand: the upgrade script, the
 # version the stand is to run, and the one command that puts them to work.
-# On the stand, naming the installations to move:
+# On the stand, naming the installations to move and the channel of each:
 #
-#   sh stand.sh /path/to/installation [/path/to/another]
+#   sh stand.sh stable:/path/to/installation alpha:/path/to/another
 #
 # Nothing is built here and no source travels: an installation runs the
 # release's image from the registry, which the release has published before
@@ -24,6 +24,7 @@ out=$(cd "$out" && pwd)
 cd "$(dirname "$0")/../.."
 
 git show HEAD:tools/upgrade.sh >"$out/upgrade.sh"
+git show HEAD:tools/stand/stand.sh >"$out/stand.sh"
 version=$(git show HEAD:Cargo.toml | sed -n 's/^version = "\(.*\)"$/\1/p' | head -n 1)
 case "$version" in
     [0-9]*) ;;
@@ -33,15 +34,4 @@ case "$version" in
         ;;
 esac
 echo "$version" >"$out/VERSION"
-cat >"$out/stand.sh" <<'STAND'
-#!/bin/sh
-# Moves every installation named onto the version VERSION names, one after
-# another, stopping at the first that fails.
-set -eu
-here=$(cd "$(dirname "$0")" && pwd)
-[ "$#" -gt 0 ] || { echo "usage: sh stand.sh INSTALLATION..." >&2; exit 2; }
-for installation in "$@"; do
-    sh "$here/upgrade.sh" "$(cat "$here/VERSION")" "$installation"
-done
-STAND
 echo "staged kasl-server $version into $out/"

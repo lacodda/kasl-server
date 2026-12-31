@@ -82,6 +82,11 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v7
+        with:
+          # Every tag, for the script below to tell the newest by.
+          fetch-depth: 0
+
       - uses: actions/download-artifact@v8
         with:
           path: /tmp/digests
@@ -96,17 +101,20 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # `latest` moves and the version does not: someone who pinned 0.14.0 gets
-      # that image forever, and someone who wrote `latest` in a compose file
-      # gets whatever shipped last.
+      # A version never moves: someone who pinned 0.14.0 gets that image
+      # forever. `latest` and `alpha` do, and tools/image-tags.sh says when: an
+      # alpha is not what somebody on `latest` asked for, and neither is an old
+      # release run again.
       - name: Create the multi-architecture tag
-        working-directory: /tmp/digests
         run: |
           version="${GITHUB_REF_NAME#v}"
-          docker buildx imagetools create \
-            --tag "$IMAGE:$version" \
-            --tag "$IMAGE:latest" \
-            $(printf "$IMAGE@sha256:%s " *)
+          names="--tag $IMAGE:$version"
+          for name in $(git tag -l 'v*' | sh tools/image-tags.sh "$version"); do
+            names="$names --tag $IMAGE:$name"
+          done
+          echo "$names"
+          cd /tmp/digests
+          docker buildx imagetools create $names $(printf "$IMAGE@sha256:%s " *)
 
       - name: Show what was published
         run: docker buildx imagetools inspect "$IMAGE:${GITHUB_REF_NAME#v}"

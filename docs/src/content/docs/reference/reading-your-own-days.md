@@ -8,7 +8,8 @@ in a range, each with its pauses and the tasks logged on it. Both ends are
 inclusive, so one date twice is one day.
 
 ```console
-$ curl -H "Cookie: kasl_session=..."        "http://127.0.0.1:8080/api/v1/me/days?from=2026-08-24&to=2026-08-30"
+$ curl -H "Cookie: kasl_session=..." \
+    "http://127.0.0.1:8080/api/v1/me/days?from=2026-08-24&to=2026-08-30"
 {"from":"2026-08-24","to":"2026-08-30","privacy_level":"full","not_stored":[],
  "progress":{"norm_seconds":144000,"due_seconds":144000,"standard_hours":8,"work_rate":1},"worked_seconds":29640,
  "days":[{"date":"2026-08-24","kind":"work","norm_seconds":28800,

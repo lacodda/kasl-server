@@ -4,18 +4,24 @@ description: Once an administrator exists, people, departments and agent tokens 
 ---
 
 Once an administrator exists, people and agent tokens are managed over the API
-rather than through the host's environment.
+rather than through the host's environment. `admin.txt` below is the
+administrator's session, [signed in once with
+curl](/kasl-server/getting-started/#2-add-a-person-and-issue-their-token).
 
 ```console
-$ curl -X POST http://127.0.0.1:8080/api/v1/users -H "Cookie: kasl_session=..."     -H "Content-Type: application/json"     -d '{"email":"ivan@example.com","display_name":"Ivan","password":"..."}'
+$ curl http://127.0.0.1:8080/api/v1/users -b admin.txt \
+    -H "Content-Type: application/json" \
+    -d '{"email":"ivan@example.com","display_name":"Ivan","password":"..."}'
 {"id":"9b5c1fd8-cf3d-433e-bb9e-0c2bf1c1cfac"}
 
-$ curl -X POST http://127.0.0.1:8080/api/v1/users/9b5c1fd8-.../agents     -H "Cookie: kasl_session=..." -H "Content-Type: application/json"     -d '{"name":"ivan-laptop"}'
+$ curl http://127.0.0.1:8080/api/v1/users/9b5c1fd8-.../agents \
+    -b admin.txt -H "Content-Type: application/json" \
+    -d '{"name":"ivan-laptop"}'
 {"id":"b749b090-db08-464d-b48d-4fe15f7acc43","name":"ivan-laptop",
  "token":"kasl_<64 hex chars>",
  "notice":"this token is shown once; the server keeps only its hash"}
 
-$ curl -X DELETE http://127.0.0.1:8080/api/v1/agents/b749b090-... -H "Cookie: kasl_session=..."
+$ curl -X DELETE http://127.0.0.1:8080/api/v1/agents/b749b090-... -b admin.txt
 # 204; the same token now gets 401 from the ingest routes
 ```
 
@@ -27,10 +33,13 @@ why is in [Who sees what](/kasl-server/concepts/who-sees-what/).
 manager, and a person belongs to one:
 
 ```console
-$ curl -X POST http://127.0.0.1:8080/api/v1/departments -H "Cookie: kasl_session=..."     -H "Content-Type: application/json"     -d '{"name":"Engineering","manager_id":"d7c9ef3a-..."}'
+$ curl http://127.0.0.1:8080/api/v1/departments -b admin.txt \
+    -H "Content-Type: application/json" \
+    -d '{"name":"Engineering","manager_id":"d7c9ef3a-..."}'
 {"id":"997c3947-4028-45e6-9c1c-9cd334b10c5d"}
 
-$ curl -X PUT http://127.0.0.1:8080/api/v1/users/<id>/department -H "Cookie: kasl_session=..."     -H "Content-Type: application/json" -d '{"department_id":"997c3947-..."}'
+$ curl -X PUT http://127.0.0.1:8080/api/v1/users/<id>/department -b admin.txt \
+    -H "Content-Type: application/json" -d '{"department_id":"997c3947-..."}'
 # 204; `{"department_id":null}` takes them out again without deleting anything
 ```
 
@@ -82,7 +91,8 @@ nobody holds it, and an administrator gives it - to the person who keeps the
 pay, or to themselves:
 
 ```console
-$ curl -X PUT http://127.0.0.1:8080/api/v1/users/4e0c2a1b-.../finance -H "Cookie: kasl_session=..."     -H "Content-Type: application/json" -d '{"finance": true}'
+$ curl -X PUT http://127.0.0.1:8080/api/v1/users/4e0c2a1b-.../finance -b admin.txt \
+    -H "Content-Type: application/json" -d '{"finance": true}'
 ```
 
 From then on the holders hand it on; an administrator gives it again only when
@@ -94,7 +104,9 @@ rather than a field: a raise is a new version starting on its own date, and the
 old rate keeps the dates before it.
 
 ```console
-$ curl -X POST http://127.0.0.1:8080/api/v1/users/9b5c1fd8-.../pay-terms -H "Cookie: kasl_session=..."     -H "Content-Type: application/json"     -d '{"effective_from":"2026-11-01","basis":"monthly","rate":"4200","currency":"EUR","note":"hired"}'
+$ curl http://127.0.0.1:8080/api/v1/users/9b5c1fd8-.../pay-terms -b admin.txt \
+    -H "Content-Type: application/json" \
+    -d '{"effective_from":"2026-11-01","basis":"monthly","rate":"4200","currency":"EUR","note":"hired"}'
 ```
 
 The person reads their own terms; a department's manager does not read
@@ -115,5 +127,7 @@ whatever arrives late, and a back-dated rate or bonus is refused. See
 a date leaves the weeks before it as they were.
 
 ```console
-$ curl -X POST http://127.0.0.1:8080/api/v1/users/9b5c1fd8-.../employment -H "Cookie: kasl_session=..."     -H "Content-Type: application/json"     -d '{"effective_from":"2026-12-01","work_rate":0.5,"note":"moved to half time"}'
+$ curl http://127.0.0.1:8080/api/v1/users/9b5c1fd8-.../employment -b admin.txt \
+    -H "Content-Type: application/json" \
+    -d '{"effective_from":"2026-12-01","work_rate":0.5,"note":"moved to half time"}'
 ```

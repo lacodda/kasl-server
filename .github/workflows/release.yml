@@ -100,4 +100,6 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           body_path: release-notes.md
+          # An alpha is published and is not what "latest release" points at.
+          prerelease: ${{ contains(github.ref_name, '-') }}
           files: packages/*
