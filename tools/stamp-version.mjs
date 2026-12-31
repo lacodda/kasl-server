@@ -24,6 +24,8 @@ const NUMBER = String.raw`\d+\.\d+\.\d+`
 // Each place, and what it looks like: the number is the only part replaced.
 const places = [
   ['README.md', new RegExp(String.raw`("version":")${NUMBER}(")`, 'g')],
+  ['docs/src/content/docs/getting-started.md', new RegExp(String.raw`("version":")${NUMBER}(")`, 'g')],
+  ['docs/src/content/docs/getting-started.md', new RegExp(String.raw`(\nserver )${NUMBER}( · api)`, 'g')],
   ['docs/src/content/docs/reference/server-metrics.md', new RegExp(String.raw`(kasl_build_info\{version=")${NUMBER}(")`, 'g')],
   ['docs/src/content/docs/guides/installing-it.md', new RegExp(String.raw`(KASL_VERSION=)${NUMBER}()`, 'g')],
   ['docs/src/content/docs/guides/installing-it.md', new RegExp(String.raw`(upgrade\.sh )${NUMBER}()`, 'g')],
